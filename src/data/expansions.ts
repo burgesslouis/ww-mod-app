@@ -1,5 +1,5 @@
 import { withChecksum } from '../domain/artifacts'
-import { BASE_PACK } from './base'
+import { BASE_PACK, wolfBite } from './base'
 import { DARKEST_PACK_ID, DARKEST_ROLE as D, FACTION, HIDDEN_PACK_ID, HIDDEN_ROLE as H, OFFICIAL_SCENARIO_ID, PACK_ID, ROLE, TRAIT } from '../domain/ids'
 import type { AbilityDefinition, Condition, PackDefinition, RoleDefinition, ScenarioDefinition, StateVariable, TraitDefinition } from '../domain/types'
 
@@ -23,8 +23,6 @@ const noActiveCurses: Condition = { op: 'count', selector: { kind: 'status', sta
 
 const CALLOUTS: Record<string, string> = {
   'wherewolf.darkest-night.ability.wolf-intro': 'meet the Pack',
-  'wherewolf.base.ability.wolf-bite': 'choose a player to bite',
-  [`${D.loneWolf}.bite`]: 'choose a player to bite',
   [`${D.shapeshifter}.turn`]: 'decide whether to turn into a Werewolf',
   [`${D.poacher}.signal`]: 'signal during the Werewolves’ turn',
   [`${D.poacher}.information`]: 'learn the Werewolf count and whether the Lone Wolf is present',
@@ -88,11 +86,6 @@ const wolfIntro = setup('wherewolf.darkest-night.ability.wolf-intro', 'Meet the 
   { type: 'learnRoleIdentity', roleId: ROLE.defector }, { type: 'learnRoleIdentity', roleId: D.hag },
 ], 'Wake the role with the Wolf Pack. Wolves recognize one another, then identify the Defector and the Hag. The Hag does not wake for this call.', { id: 'wherewolf.base.group.wolf-introduction', label: 'Wolf Pack' })
 
-const outcastBite = night('wherewolf.base.ability.wolf-bite', 'Join the Pack bite', 51,
-  { label: 'Bite target', min: 0, max: 1, selector: { kind: 'allPlayers', life: 'alive' }, allowNone: true },
-  [{ type: 'queueAttack', targets: { kind: 'chosen' }, attackType: 'shadow', modifiers: { guardable: true, healable: true, protectable: true, notifyTargetOnHit: true } }], 'Wake with the strongest biting Werewolf and agree the Pack target.',
-  { activeFromNight: 1, kind: 'shared-faction', condition: { op: 'hasTrait', subject: 'self', trait: TRAIT.wolfAttacker } })
-
 const sensitiveCheck = night(`${D.sensitive}.check`, 'Read allegiance', 12,
   { label: 'Player to check', min: 1, max: 1, selector: { kind: 'allPlayers', life: 'alive' } },
   [{ type: 'inspectFaction', rememberAs: 'last-village-check', targets: { kind: 'chosen' }, faction: FACTION.village, positive: 'VILLAGE', negative: 'NOT VILLAGE' }],
@@ -101,20 +94,22 @@ const sensitiveCheck = night(`${D.sensitive}.check`, 'Read allegiance', 12,
 export const DARKEST_NIGHT_ROLES: RoleDefinition[] = [
   role(D.outcastWolf, 'Outcast Wolf', FACTION.wolves, ['Wolf Pack', 'Night'], [TRAIT.werewolf, TRAIT.wolfAttacker, TRAIT.corrupt, TRAIT.shadow],
     'Joins the Pack from N1 but loses while the Alpha Wolf lives.', 'Meets the wolves, Defector, and Hag on N0. The Alpha Wolf cannot kill it. It loses if the Alpha Wolf is alive when play ends.', [
-      wolfIntro, outcastBite,
+      wolfIntro, { ...wolfBite, order: 52 },
       { id: `${D.outcastWolf}.alpha-protection`, name: 'Protected from Alpha', kind: 'passive', trigger: 'attack.resolving', condition: { op: 'all', conditions: [{ op: 'targetIsSelf' }, { op: 'hasRole', subject: 'actor', roleId: ROLE.alphaWolf }] }, effects: [{ type: 'preventEvent', reason: 'The Outcast Wolf is protected from the Alpha Wolf.' }] },
       { id: `${D.outcastWolf}.alpha-loss`, name: 'Outcast condition', kind: 'passive', trigger: 'victory.check', condition: atGameEnd({ op: 'count', selector: { kind: 'role', roleId: ROLE.alphaWolf, life: 'alive' }, compare: 'gt', value: 0 }), effects: [{ type: 'personalLose', targets: { kind: 'self' }, reason: 'The Alpha Wolf was still alive.' }] },
     ]),
   role(D.loneWolf, 'Lone Wolf', FACTION.loneWolf, ['Shadow', 'Night', 'Alternate Victory'], [TRAIT.werewolf, TRAIT.corrupt, TRAIT.shadow],
     'Takes the bite only after the Wolf Pack is gone.', 'Meets the wolves, Defector, and Hag. Other Werewolves cannot kill it. It follows its own Shadow victory.', [
       wolfIntro,
-      night(`${D.loneWolf}.bite`, 'Lone bite', 54, { label: 'Bite target', min: 0, max: 1, selector: { kind: 'allPlayers', life: 'alive' }, excludeSelf: true, allowNone: true }, [{ type: 'queueAttack', targets: { kind: 'chosen' }, attackType: 'shadow', modifiers: { guardable: true, healable: true, protectable: true, notifyTargetOnHit: true } }], 'If no Wolf Pack member lives, choose one player to bite.', { condition: { op: 'count', selector: { kind: 'faction', faction: FACTION.wolves, life: 'alive' }, compare: 'eq', value: 0 } }),
+      { ...wolfBite, order: 54, target: { ...wolfBite.target!, excludeSelf: true },
+        condition: { op: 'count', selector: { kind: 'faction', faction: FACTION.wolves, life: 'alive' }, compare: 'eq', value: 0 },
+        instructions: 'With no living Pack members, the Lone Wolf may bite another living player or choose nobody.' },
       { id: `${D.loneWolf}.wolf-protection`, name: 'Protected from Werewolves', kind: 'passive', trigger: 'attack.resolving', condition: { op: 'all', conditions: [{ op: 'targetIsSelf' }, { op: 'hasTrait', subject: 'actor', trait: TRAIT.werewolf }] }, effects: [{ type: 'preventEvent', reason: 'The Lone Wolf is protected from other Werewolves.' }] },
     ]),
   role(D.shapeshifter, 'Shapeshifter', FACTION.village, ['Mystic', 'Transformation'], [TRAIT.mystic],
     'May become a biting Werewolf before the Pack acts.', 'Each night it may remain Human or join the Wolf Pack, becoming Mystic, Shadow, Corrupt, and Werewolf.', [
       night(`${D.shapeshifter}.turn`, 'Choose whether to turn', 44, { label: 'Become a Werewolf', min: 0, max: 1, selector: { kind: 'self' }, allowNone: true }, [{ type: 'addStatus', targets: { kind: 'chosen' }, status: { id: 'wherewolf.darkest-night.status.shapeshifted', name: 'Shapeshifted', traits: [TRAIT.shadow, TRAIT.corrupt, TRAIT.werewolf, TRAIT.wolfAttacker] }, duration: 'permanent' }, { type: 'changeFaction', targets: { kind: 'chosen' }, faction: FACTION.wolves }], 'Ask whether the Shapeshifter turns. Select the Shapeshifter to turn, or choose nobody to remain Human.', { condition: { op: 'not', condition: { op: 'hasTrait', subject: 'self', trait: TRAIT.werewolf } } }),
-      outcastBite,
+      { ...wolfBite, order: 53 },
     ]),
   role(D.poacher, 'Poacher', FACTION.village, ['Information', 'Protection'], [], 'Counts Werewolves and can stop a lone bite.', 'On N0, learns the Werewolf count and whether the Lone Wolf is present. The moderator applies its signal during a solo bite.', [
     setup(`${D.poacher}.information`, 'Count the wolves', 35, [{ type: 'learnCount', targets: { kind: 'trait', trait: TRAIT.werewolf, life: 'alive' }, label: 'Werewolves in play' }, { type: 'learnRolePresence', roleId: D.loneWolf }], 'Tell the Poacher how many Werewolves are in play and whether the Lone Wolf is present.'),
@@ -123,7 +118,7 @@ export const DARKEST_NIGHT_ROLES: RoleDefinition[] = [
       [{ type: 'conditional', condition: { op: 'count', selector: { kind: 'trait', trait: TRAIT.werewolf, life: 'alive' }, compare: 'eq', value: 1 },
         effects: [{ type: 'addStatus', targets: { kind: 'trait', trait: TRAIT.werewolf, life: 'alive' }, status: { id: 'wherewolf.darkest-night.status.poached', name: 'Poacher signal', data: { preventBite: true } }, duration: 'night' }] }],
       'During the Werewolves’ turn, select the Poacher if they signal. The attack fails only if one Werewolf remains.',
-      { activeFromNight: 1, turnDependency: { anchors: { kind: 'abilityIds', abilityIds: ['wherewolf.base.ability.wolf-bite', `${D.loneWolf}.bite`] }, placement: 'before', requiresSpokenCall: false, reaction: 'observe' } }),
+      { activeFromNight: 1, turnDependency: { anchors: { kind: 'abilityIds', abilityIds: [wolfBite.id] }, placement: 'before', requiresSpokenCall: false, reaction: 'observe' } }),
   ]),
   role(D.hag, 'Hag', FACTION.anyShadow, ['Any Shadow', 'Mystic'], [TRAIT.corrupt, TRAIT.mystic, TRAIT.anyShadowWinner], 'Hexes Mystics who choose it.', 'During the initial role-introduction night, every role carrying the Shadow trait identifies the Hag. The Hag does not identify the Shadow roles. After answering a Mystic who chooses the Hag, curse that Mystic. While the Hag lives, future checks are negative and protection fails.', [
     { id: `${D.hag}.hex-setup`, name: 'Hex', kind: 'passive', trigger: 'setup.action', condition: { op: 'all', conditions: [{ op: 'targetIsSelf' }, { op: 'hasTrait', subject: 'actor', trait: TRAIT.mystic }] }, effects: [{ type: 'addStatus', targets: { kind: 'eventActor' }, status: { id: 'wherewolf.darkest-night.status.hex', name: 'Hex', traits: [TRAIT.corrupt], data: { extraVoteReceived: true, forceNegativeInformation: true, blockProtection: true, sourceMustLive: true } }, duration: 'permanent' }] },
@@ -359,7 +354,7 @@ export const OFFICIAL_SCENARIO: ScenarioDefinition = withChecksum({
   nightOrder: [
     `${D.amnesiac}.remember`, `${D.sensitive}.check`, `${ROLE.clairvoyant}.check`, `${ROLE.wizard}.check`, `${ROLE.medium}.check`, `${ROLE.medium}.spirit-check`,
     `${H.thief}.interrupt`, `${H.assassin}.kill`, `${H.guildMaster}.recruit`, `${D.gunsmith}.give`, `${D.vampire}.bite`, `${D.shapeshifter}.turn`, `${ROLE.witch}.protect`,
-    `${D.poacher}.signal`, 'wherewolf.base.ability.wolf-bite', `${D.loneWolf}.bite`, `${D.necromancer}.ritual`, `${ROLE.healer}.revive`, `${D.nosferatu}.raise`,
+    `${D.poacher}.signal`, wolfBite.id, `${D.necromancer}.ritual`, `${ROLE.healer}.revive`, `${D.nosferatu}.raise`,
   ],
   dependencyBarriers: [
     { before: `${ROLE.witch}.protect`, after: 'wherewolf.base.ability.wolf-bite', reason: 'Protection is applied before shadow attacks.' },

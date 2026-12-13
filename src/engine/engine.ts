@@ -637,9 +637,10 @@ function applyEffect(state: GameState, effect: Effect, context: EventContext): s
       answer(state, playerLabel(state, effect.roleId), present ? 'present' : 'absent', present ? 'positive' : 'neutral'); return `role presence: ${present}`
     }
     case 'learnFactionMembers': {
+      if (effect.wake && context.ownerId) queueModeratorStep(state, `Wake ${playerLabel(state, context.ownerId)}`, effect.wake.instruction)
       const grouped = Boolean(context.participantIds?.length)
       const members = state.players.filter((player) => player.alive && factionOf(state, player) === effect.faction && (grouped || player.id !== context.ownerId)).map((player) => player.name)
-      answer(state, grouped ? 'Present together' : 'Known allies', members.join(', ') || 'none', 'information', members); return `learned ${effect.faction} members`
+      answer(state, effect.wake?.message ?? (grouped ? 'Present together' : 'Known allies'), members.join(', ') || 'none', 'information', members); return `learned ${effect.faction} members`
     }
     case 'learnPlayers': {
       const names = targets.map((id) => playerLabel(state, id))
@@ -699,7 +700,7 @@ function applyEffect(state: GameState, effect: Effect, context: EventContext): s
       player.alive = true; state.pendingDeaths = state.pendingDeaths.filter((death) => death.playerId !== id && death.sourceDeathPlayerId !== id)
       state.facts.nightDeaths = (state.facts.nightDeaths as string[] | undefined)?.filter((entry) => entry !== id) ?? []
       if (effect.limitKey && context.ownerId) state.players.find((item) => item.id === context.ownerId)!.roleState[effect.limitKey] = true
-      emit(state, 'command', `${player.name} was revived.`, 'moderator', { targetId: id })
+      emit(state, 'command', `${player.name} was revived.`, 'moderator', { targetId: id, actorId: context.ownerId, data: { effect: 'revive' } })
     }); return `revived ${targets.map((id) => playerLabel(state, id)).join(', ')}`
     case 'transformRole': {
       const nextRoleId = typeof effect.roleId === 'string' ? effect.roleId : context.chosen[0]
@@ -885,7 +886,7 @@ function spokenAction(ability: AbilityDefinition): string {
 }
 
 function readAloudCall(callName: string, ability: AbilityDefinition): string {
-  return `${callName}, please wake up and ${spokenAction(ability)}.`
+  return ability.wakeGroup?.call ?? `${callName}, please wake up and ${spokenAction(ability)}.`
 }
 
 function displayActionName(name: string): string {
@@ -897,12 +898,15 @@ function moderatorInstructions(ability: AbilityDefinition): string {
   return instructions || `Have them ${spokenAction(ability)}.`
 }
 
-function privateInformationFor(state: GameState, actor: PlayerState, ability: AbilityDefinition, participantIds: string[] = []): PrivateInformationItem[] {
+function previewContext(state: GameState, actor: PlayerState, ability: AbilityDefinition): EventContext {
   const previewEvent: GameEvent = {
     id: 'private-information-preview', sequence: 0, type: ability.trigger, cycle: state.cycle, phaseId: state.phaseId,
     actorId: actor.id, visibility: 'moderator', message: '',
   }
-  const context: EventContext = { event: previewEvent, ownerId: actor.id, participantIds, chosen: [], prevented: false }
+  return { event: previewEvent, ownerId: actor.id, chosen: [], prevented: false }
+}
+
+function privateInformationFor(state: GameState, actor: PlayerState, ability: AbilityDefinition, context: EventContext): PrivateInformationItem[] {
   const visibleEffects = (effects: Effect[]): Effect[] => effects.flatMap((effect) => {
     if (effect.type !== 'conditional') return [effect]
     return visibleEffects(conditionMatches(state, effect.condition, context) ? effect.effects : effect.otherwise ?? [])
@@ -920,12 +924,12 @@ function privateInformationFor(state: GameState, actor: PlayerState, ability: Ab
       return [{ label: role?.meta.name ?? technicalLabel(effect.roleId), value: present ? 'PRESENT' : 'NOT IN PLAY', status: present ? 'in-play' : 'not-in-play' }]
     }
     if (effect.type === 'learnFactionMembers') {
-      if (ability.simultaneous && participantIds.length) return []
+      if (ability.simultaneous && context.participantIds?.length) return []
       const players = state.players.filter((player) => player.alive && factionOf(state, player) === effect.faction && player.id !== actor.id)
       return [{ label: 'KNOWN TEAM MEMBERS', value: players.map((player) => player.name).join(', ') || 'NONE', status: players.length ? 'information' : 'not-in-play', playerIds: players.map((player) => player.id) }]
     }
     if (effect.type === 'learnPlayers') {
-      if (ability.simultaneous && participantIds.length) return []
+      if (ability.simultaneous && context.participantIds?.length) return []
       const ids = select(state, effect.targets, context)
       return [{ label: effect.label.toUpperCase(), value: ids.map((id) => playerLabel(state, id)).join(', ') || 'NONE', status: ids.length ? 'information' : 'not-in-play', playerIds: ids }]
     }
@@ -991,6 +995,26 @@ function scheduledActions(state: GameState): ScheduledAction[] {
 
 function nextScheduledAction(state: GameState): ScheduledAction | undefined { return scheduledActions(state).find((entry) => !state.completedActions.includes(entry.key)) }
 
+// Evaluate the remaining calls against the current players without simulating any choices.
+export function remainingNightSteps(state: GameState): string[] {
+  const phases = state.pipeline === 'setup' ? state.rules.scenario.setupPipeline : state.rules.scenario.cyclePipeline
+  const steps: string[] = []
+  for (let phaseIndex = state.phaseIndex; phaseIndex < phases.length; phaseIndex++) {
+    const phase = phases[phaseIndex]
+    if (phase.type === 'attack-resolution') steps.push(phase.label)
+    if (phase.type !== 'role-actions' || phase.trigger === 'day.action') continue
+    const preview = { ...state, phaseIndex, phaseId: phase.id }
+    for (const entry of scheduledActions(preview)) {
+      if (state.completedActions.includes(entry.key)) continue
+      const { ability, role, actor } = entry
+      const name = ability.wakeGroup?.label ?? ability.simultaneous?.label ?? role.meta.name
+      const detail = entry.callOnly ? 'Call only' : ability.simultaneous ? displayActionName(ability.name) : actor?.name
+      steps.push(detail ? `${name} · ${detail}` : name)
+    }
+  }
+  return steps
+}
+
 function simultaneousActions(state: GameState, ability: AbilityDefinition): Array<{ actor: PlayerState; ability: AbilityDefinition }> {
   if (!ability.simultaneous) return []
   return eligibleActions(state).filter(({ ability: candidate }) => candidate.simultaneous?.id === ability.simultaneous?.id)
@@ -1051,8 +1075,9 @@ export function availableCommand(state: GameState): PendingCommand {
       if (phase.dependencyBarrier === 'after-attack-resolution') return { type: 'advance', title: 'The night is complete', description: 'Continue to the morning result.', actionLabel: 'Continue to morning' }
       return { type: 'advance', title: 'All active roles may sleep', description: 'All scheduled actions have been recorded. Continue to the night’s outcome.', actionLabel: 'Continue' }
     }
+    const group = next.ability.wakeGroup
+    const callName = group?.label ?? next.ability.simultaneous?.label ?? next.role.meta.name
     if (next.callOnly) {
-      const callName = next.ability.simultaneous?.label ?? next.role.meta.name
       return { type: 'advance', title: `Call ${callName}`, caption: readAloudCall(callName, next.ability), description: 'Pause briefly for a response before continuing.', actionLabel: 'Continue night order' }
     }
     const actor = next.actor!
@@ -1074,13 +1099,18 @@ export function availableCommand(state: GameState): PendingCommand {
       : prepared ? 0
       : next.ability.target?.allowAll || absentEffect ? candidates.length
       : Math.max(next.ability.target?.max ?? minimum, maxFromStatus)
-    const simultaneous = [...new Map(simultaneousActions(state, next.ability).map(({ actor }) => [actor.id, actor])).values()]
-    const participants = simultaneous.length ? simultaneous : state.setup.silentNight && phase.trigger !== 'day.action' && !next.anchor ? [actor] : []
+    const preview = previewContext(state, actor, next.ability)
+    const silentWake = state.setup.silentNight && phase.trigger !== 'day.action' && !next.anchor
+    const awakeIds = new Set(group
+      ? group.members.flatMap(selector => select(state, selector, preview))
+      : simultaneousActions(state, next.ability).map(entry => entry.actor.id))
+    if (group || silentWake) awakeIds.add(actor.id)
+    const participants = state.players.filter(player => awakeIds.has(player.id))
+    const participantIds = participants.length ? participants.map(player => player.id) : undefined
     const information: PrivateInformationItem[] = [
       ...(prepared ? [{ label: 'Absent roles', value: formatList(prepared.map(id => playerLabel(state, id))), roleNames: prepared.map(id => playerLabel(state, id)), status: 'not-in-play' as const }] : []),
-      ...privateInformationFor(state, actor, next.ability, participants.map((participant) => participant.id)),
+      ...privateInformationFor(state, actor, next.ability, { ...preview, participantIds }),
     ]
-    const callName = next.ability.simultaneous?.label ?? next.role.meta.name
     const actionInstructions = prepared ? 'Tell this player the absent roles shown below, then let them go back to sleep.' : moderatorInstructions(next.ability)
     const firstReaction = next.anchor && !state.completedActions.includes(callKey(state, next.anchor.ability))
     const reactionInstructions = reaction === 'observe' ? actionInstructions
@@ -1088,7 +1118,7 @@ export function availableCommand(state: GameState): PendingCommand {
       : reaction === 'recruit' ? 'The Mystic answered. Select the Guild Master to spend the power without recruiting, or skip.'
       : 'If the Assassin woke, select the answering Mystic. Otherwise skip.'
     const anchorName = next.anchor?.ability.kind === 'shared-faction' ? next.anchor.ability.name : next.anchor?.role.meta.name
-    const wake = state.setup.silentNight && phase.trigger !== 'day.action' && !next.anchor
+    const wake = silentWake
       ? `Wake ${formatList(participants.map(participant => participant.name))}${participants.length > 1 ? ' together' : ''}`
       : undefined
     const instructions = next.anchor ? `During the ${anchorName} call. ${reactionInstructions}`
@@ -1098,7 +1128,10 @@ export function availableCommand(state: GameState): PendingCommand {
       : next.anchor ? firstReaction ? readAloudCall(anchorName!, next.anchor.ability) : undefined
       : readAloudCall(callName, next.ability)
     const actionName = displayActionName(next.ability.name)
-    return { type: 'choose', actorId: actor.id, abilityId: next.ability.id, title: next.ability.simultaneous ? `${next.ability.simultaneous.label} · ${actionName}` : `${actor.name} · ${actionName}`, instructions, wake, caption, candidates, min: minimum, max: maximum, allowNone: next.ability.target?.allowNone ?? minimum === 0, participantIds: participants.length ? participants.map((participant) => participant.id) : undefined, participantLabel: next.ability.simultaneous?.label, information: information.length ? information : undefined }
+    const title = group ? actionName : `${next.ability.simultaneous?.label ?? actor.name} · ${actionName}`
+    return { type: 'choose', actorId: actor.id, abilityId: next.ability.id, title, instructions, wake, caption, candidates,
+      min: minimum, max: maximum, allowNone: next.ability.target?.allowNone ?? minimum === 0, participantIds,
+      participantLabel: next.ability.simultaneous?.label, information: information.length ? information : undefined }
   }
   if (phase.type === 'aggregate-vote') {
     const candidates = phase.vote === 'ballot' ? state.ballot.filter((id) => state.players.find((player) => player.id === id)?.alive) : state.players.filter((player) => player.alive).map((player) => player.id)
@@ -1289,6 +1322,11 @@ export function protectionSummary(state: GameState, event: GameEvent) {
   return `${protector.name}, the ${playerLabel(state, protector.roleId)}, protected ${target} from an attack.`
 }
 
+function attackOutcome(state: GameState, event: GameEvent): string {
+  if (event.type !== 'attack.prevented' || !event.targetId || !event.data?.reason) return event.message
+  return protectionSummary(state, event) ?? `${playerLabel(state, event.targetId)} · ${event.data.reason}`
+}
+
 function resolveAttacks(state: GameState, showModeratorStep = false) {
   const attacks = [...state.attacks]; state.attacks = []
   const eventStart = state.events.length
@@ -1297,7 +1335,7 @@ function resolveAttacks(state: GameState, showModeratorStep = false) {
   const outcomes = state.events.slice(eventStart)
   const deaths = [...new Set(outcomes.filter((event) => event.type === 'death.resolved').map((event) => event.targetId).filter((id): id is string => Boolean(id)))]
   const details = outcomes.filter(event => event.type === 'attack.redirected' || event.type === 'attack.prevented')
-    .map(event => protectionSummary(state, event) ?? event.message)
+    .map(event => attackOutcome(state, event))
   const pendingTapTargets = Array.isArray(state.facts.pendingTapTargets) ? state.facts.pendingTapTargets as string[] : []
   delete state.facts.pendingTapTargets
   const tapTargets = [...new Set([...pendingTapTargets, ...outcomes.filter((event) => event.type === 'attack.hit' && event.data?.notifyTargetOnHit).map((event) => event.targetId).filter((id): id is string => Boolean(id))])]
@@ -1429,6 +1467,23 @@ function finalizeVictory(state: GameState, terminal: { faction?: string; trait?:
   emit(state, 'victory.check', `Game over. ${terminal.reason}`, 'public', { data: { winners: state.winners } })
 }
 
+function privateNightOutcomes(state: GameState) {
+  const prevented: string[] = []
+  const revived: string[] = []
+  for (const event of state.events) {
+    if (event.cycle !== state.cycle || !event.targetId) continue
+    if (event.type === 'attack.prevented' && event.data?.attackType === 'shadow') {
+      prevented.push(attackOutcome(state, event))
+    }
+    if (event.type === 'command' && event.data?.effect === 'revive') {
+      const source = state.players.find(player => player.id === event.actorId)
+      const role = source && roleOf(state, source)
+      revived.push(`${playerLabel(state, event.targetId)}${role ? ' · ' + role.meta.name : ''}`)
+    }
+  }
+  return prevented.length || revived.length ? { prevented, revived } : undefined
+}
+
 function resolveAnnouncements(state: GameState, categories: string[]) {
   if (state.pipeline === 'setup' && state.players.some(player => player.roleState.spreadInfection)) {
     resolveInfection(state)
@@ -1455,7 +1510,7 @@ function resolveAnnouncements(state: GameState, categories: string[]) {
   for (const { message, category } of lines) {
     emit(state, 'morning.announcements', message, 'public', { data: { category } })
   }
-  state.morningReport = { day: state.cycle + 1, lines }
+  state.morningReport = { day: state.cycle + 1, lines, privateOutcomes: privateNightOutcomes(state) }
   const first = state.pipeline === 'setup'
   queueModeratorStep(state, first ? 'Make the first morning announcement.' : 'Make the morning announcements.',
     lines.map(line => line.message).join(' '), first ? 'Begin Day 1' : 'Begin the next day', { kind: 'morning' })
@@ -1520,7 +1575,7 @@ function executeAdvance(state: GameState) {
     const next = nextScheduledAction(state)
     if (next?.callOnly) {
       if (!state.completedActions.includes(next.key)) state.completedActions.push(next.key)
-      trace(state, 'Night order call', `${next.ability.simultaneous?.label ?? next.role.meta.name} was called; no action was recorded.`)
+      trace(state, 'Night order call', `${next.ability.wakeGroup?.label ?? next.ability.simultaneous?.label ?? next.role.meta.name} was called; no action was recorded.`)
     } else advancePhase(state)
   } else if (phase.type === 'pause') advancePhase(state)
   settleAutomaticPhases(state)
@@ -1654,7 +1709,7 @@ export function applyCommand(input: GameState, command: GameCommand): ApplyResul
     const participants = [...new Map(groupedActions.map(({ actor: participant }) => [participant.id, participant])).values()]
     const sourceLabel = ability.simultaneous?.label ?? actor.name
     const skipped = Boolean(ability.target && pending.min === 0 && ability.target.max > 0 && unique.length === 0)
-    const event = emit(state, ability.trigger, `${sourceLabel} ${skipped ? 'skipped' : 'resolved'} ${ability.name}.`, 'moderator', { actorId: actor.id, targets: unique, targetId: unique[0], data: { abilityId: ability.id, skipped, preparedInformation: Boolean(prepared), abilityIds: groupedActions.map(({ ability: groupedAbility }) => groupedAbility.id), participantIds: participants.map((participant) => participant.id) } })
+    const event = emit(state, ability.trigger, `${sourceLabel} ${skipped ? 'skipped' : 'resolved'} ${ability.name}.`, 'moderator', { actorId: actor.id, targets: unique, targetId: unique[0], data: { abilityId: ability.id, skipped, preparedInformation: Boolean(prepared), abilityIds: groupedActions.map(({ ability: groupedAbility }) => groupedAbility.id), participantIds: ability.wakeGroup ? pending.participantIds : participants.map((participant) => participant.id) } })
     const recruited = ability.turnDependency?.reaction === 'recruit' && state.players.find(player => player.id === unique[0] && factionOf(state, player) !== FACTION.criminals)
     const announcementStart = state.pendingAnnouncements.length
     const actionsToExecute = groupedActions.length ? groupedActions : [{ actor, ability }]

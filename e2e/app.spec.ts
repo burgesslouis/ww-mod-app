@@ -44,7 +44,7 @@ for (const enableGhost of [false, true]) {
       await expect(page.locator('.target-grid')).toContainText('Ghost')
       await expect(page.locator('.target-grid')).not.toContainText('Presence')
       await expect(page.locator('.target-grid')).not.toContainText('Spectre')
-    } else await expect(page.getByRole('heading', { name: 'Call Alpha Wolf' })).toBeVisible()
+    } else await expect(page.getByRole('heading', { name: 'Call Werewolves' })).toBeVisible()
   })
 }
 
@@ -245,8 +245,8 @@ test('moderator text states the burn, night outcome and winners', async ({ page 
   await page.getByRole('button', { name: /record vote/i }).click()
   await expect(page.getByRole('heading', { name: 'The village has decided to burn Wolf.' })).toBeVisible()
   await page.getByRole('button', { name: /continue to night/i }).click()
-  await expect(page.getByRole('heading', { name: 'Call Alpha Wolf' })).toBeVisible()
-  await expect(page.locator('.read-aloud-caption')).toContainText('Alpha Wolf, please wake up and choose a player to bite.')
+  await expect(page.getByRole('heading', { name: 'Call Werewolves' })).toBeVisible()
+  await expect(page.locator('.read-aloud-caption')).toContainText('Werewolves, please wake up. Defector, join them if you’ve already been woken. Strongest wolf, choose who to bite.')
   await page.getByRole('button', { name: /continue night order/i }).click()
   await expect(page.getByRole('heading', { name: 'No night attack was made.' })).toBeVisible()
   await page.getByRole('button', { name: /^continue$/i }).click()

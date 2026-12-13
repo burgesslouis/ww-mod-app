@@ -609,11 +609,13 @@ body:has(.player-facing .secret-roster, .game-menu[open]) { overflow: hidden; }
 .wake-symbol::before, .wake-symbol::after { content: ''; position: absolute; width: 72px; height: 1px; right: calc(100% + 20px); background: linear-gradient(90deg, transparent, var(--gold-dark)); }
 .wake-symbol::after { left: calc(100% + 20px); transform: rotate(180deg); }
 .wake-step .phase-card h1 { margin: 0; color: var(--gold-bright); font-size: clamp(19px, 5vw, 24px); letter-spacing: .01em; font-weight: 600; }
-.wake-instruction { margin: 12px 0 auto; padding-bottom: 40px; font: 500 clamp(36px, 10vw, 58px)/1.12 Georgia, serif; text-wrap: balance; letter-spacing: -.03em; overflow-wrap: anywhere; max-width: 100%; }
+.wake-cue { margin: 12px 0 auto; padding-bottom: 40px; max-width: 100%; }
+.wake-cue .acting-player { margin-top: 18px; }
+.wake-instruction { margin: 0; font: 500 clamp(36px, 10vw, 58px)/1.12 Georgia, serif; text-wrap: balance; letter-spacing: -.03em; overflow-wrap: anywhere; max-width: 100%; }
 .wake-step .command-button { max-width: 440px; }
 @media (max-height: 480px) {
   .wake-symbol { display: none; }
-  .wake-instruction { padding-bottom: 0; }
+  .wake-cue { padding-bottom: 0; }
 }
 .acting-player { font-size: 18px; overflow-wrap: anywhere; }
 .game-menu { width: min(90%, 360px); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 8px 16px; }

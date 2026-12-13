@@ -159,7 +159,7 @@ export type Effect =
   | { type: 'learnRolesAbsent'; minimum: number | { constant: string } }
   | { type: 'learnRoleIdentity'; roleId: string }
   | { type: 'learnRolePresence'; roleId: string }
-  | { type: 'learnFactionMembers'; faction: string }
+  | { type: 'learnFactionMembers'; faction: string; wake?: { instruction: string; message: string } }
   | { type: 'learnPlayers'; targets: Selector; label: string }
   | { type: 'learnCount'; targets: Selector; label: string }
   | { type: 'learnPresence'; targets: Selector; label: string }
@@ -255,6 +255,8 @@ export interface AbilityDefinition {
   requires?: string[]
   dependencyBarrier?: string
   simultaneous?: { id: string; label: string }
+  /** These players wake together, but only the scheduled actor decides and resolves the action. */
+  wakeGroup?: { label: string; members: Selector[]; call: string }
   resultPresentation?: 'after-action' | 'inline'
 }
 
@@ -427,7 +429,11 @@ export interface GameState {
   ballot: string[]
   attacks: Array<{ id: string; actorId?: string; targetId: string; type: string; prevented?: boolean; redirectedFrom?: string; modifiers?: AttackModifiers; /** @deprecated legacy saved attack field */ notifyTargetOnHit?: boolean; /** @deprecated legacy saved attack field */ healable?: boolean }>
   pendingDeaths: Array<{ playerId: string; cause: string; timing: 'now' | 'next-morning'; sourceDeathPlayerId?: string; reportAsNightDeath?: boolean; spiritEligible?: boolean }>
-  morningReport?: { day: number; lines: Array<{ category: string; message: string; names?: string[] }> }
+  morningReport?: {
+    day: number
+    lines: Array<{ category: string; message: string; names?: string[] }>
+    privateOutcomes?: { prevented: string[]; revived: string[] }
+  }
   pendingAnnouncements: Array<ModeratorCue & { answers?: Answer[]; message: string; category: string; visibility: 'moderator' | 'public'; title?: string; actionLabel?: string }>
   pendingSpiritAssignments: string[]
   personalWinners: Array<{ playerId: string; reason: string }>

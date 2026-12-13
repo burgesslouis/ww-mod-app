@@ -172,6 +172,14 @@ describe('Voting rules', () => {
     })
   })
 
+  it('gives the Pack two targets on the night the Wolf Pup burns', () => {
+    let state = atFirstVote([ROLE.wolfPup, ROLE.alphaWolf, ROLE.sinner, ROLE.farmer])
+    state.phaseIndex = 3; state.phaseId = 'base.day.ballot-vote'; state.ballot = ['p0', 'p1']
+    state = applyCommand(state, { type: 'vote', totals: { p0: 2, p1: 0 } }).state
+    state = applyCommand(state, { type: 'advance' }).state
+    expect(availableCommand(state)).toMatchObject({ actorId: 'p1', max: 2, participantIds: ['p1'] })
+  })
+
   it('qualifies highest plus second, then substitutes Guardian after qualification', () => {
     let state = atFirstVote([ROLE.guardian, ROLE.farmer, ROLE.alphaWolf, ROLE.clairvoyant])
     state.relationships.push({ type: 'wherewolf.base.relationship.guarded', from: 'p0', to: 'p1' })
@@ -342,11 +350,23 @@ describe('Typed attack lifecycle', () => {
     expect(transformed.players[0].alive).toBe(true)
   })
 
-  it('uses the strongest living Wolf attacker regardless of seat order', () => {
-    const state = createInitialState(setupFor([ROLE.packWolf, ROLE.farmer, ROLE.alphaWolf]))
+  it('wakes the living wolves together and includes the Defector only after a bite', () => {
+    const setup = setupFor([ROLE.packWolf, ROLE.wolfPup, ROLE.alphaWolf, ROLE.defector, ROLE.farmer])
+    const state = createInitialState({ ...setup, silentNight: true })
     state.pipeline = 'cycle'; state.cycle = 1; state.phaseIndex = 5; state.phaseId = 'base.night.actions'
-    const pending = availableCommand(state)
-    expect(pending.type === 'choose' && pending.actorId).toBe('p2')
+    expect(availableCommand(state)).toMatchObject({
+      actorId: 'p2', participantIds: ['p0', 'p1', 'p2'], wake: 'Wake Player 1, Player 2, and Player 3 together',
+    })
+    const bitten = applyCommand(state, { type: 'choose', actorId: 'p2', abilityId: 'wherewolf.base.ability.wolf-bite', targets: ['p3'] }).state
+    expect(availableCommand(bitten)).toMatchObject({ title: 'Wake Player 4' })
+    state.players = bitten.players
+    state.players[2].alive = false
+    state.cycle++
+    expect(availableCommand(state)).toMatchObject({ actorId: 'p0', participantIds: ['p0', 'p1', 'p3'] })
+    state.setup.silentNight = false
+    const spoken = availableCommand(state)
+    expect(spoken).toMatchObject({ actorId: 'p0', participantIds: ['p0', 'p1', 'p3'], caption: expect.stringContaining('Strongest wolf') })
+    expect(spoken.type === 'choose' && spoken.caption).not.toContain('Player')
   })
 
   it('allows the Pack to bite the acting Wolf or another Wolf', () => {

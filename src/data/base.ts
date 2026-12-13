@@ -55,18 +55,28 @@ const wolfIntro: AbilityDefinition = {
   ], callout: 'meet the Pack', instructions: 'Wake all living Werewolves together. They recognize one another, identify the Defector, and identify the Hag if Darkest Night is attached. The Hag does not wake for this call.', requires: ['private-information'], dependencyBarrier: 'setup-information',
 }
 
-const wolfBite: AbilityDefinition = {
+const awakenedDefector = { id: 'wherewolf.base.status.awakened-defector', name: 'Awake with the Pack' }
+
+export const wolfBite: AbilityDefinition = {
   id: 'wherewolf.base.ability.wolf-bite', name: 'Wolf Pack bite', kind: 'shared-faction', trigger: 'night.action', order: 50,
   activeFromNight: 1,
+  wakeGroup: {
+    label: 'Werewolves',
+    members: [
+      { kind: 'trait', trait: TRAIT.werewolf, life: 'alive' },
+      { kind: 'status', status: awakenedDefector.id, life: 'alive' },
+    ],
+    call: 'Werewolves, please wake up. Defector, join them if you’ve already been woken. Strongest wolf, choose who to bite.',
+  },
   target: { label: 'Bite target', min: 0, max: 1, selector: { kind: 'allPlayers', life: 'alive' }, allowNone: true },
   condition: { op: 'hasTrait', subject: 'self', trait: TRAIT.wolfAttacker },
   effects: [{ type: 'queueAttack', targets: { kind: 'chosen' }, attackType: 'shadow', modifiers: { guardable: true, healable: true, protectable: true, notifyTargetOnHit: true } }],
-  callout: 'choose a player to bite', instructions: 'Choose any living player to bite, including a member of the Wolf Pack, or choose nobody.', requires: ['shadow-attacks'], dependencyBarrier: 'after-protection',
+  callout: 'choose a player to bite', instructions: 'The strongest wolf chooses any living player to bite, including a member of the Wolf Pack, or nobody.', requires: ['shadow-attacks'], dependencyBarrier: 'after-protection',
 }
 
 const roles: RoleDefinition[] = [
   role(ROLE.alphaWolf, 'Alpha Wolf', FACTION.wolves, ['Wolf Pack', 'Attack'], [TRAIT.werewolf, TRAIT.wolfAttacker, TRAIT.corrupt, TRAIT.shadow],
-    'Leads the Wolf Pack and orders the bite.', 'On N0, learn the Pack and Defector. From N1, choose the Pack’s bite target.', [wolfIntro, { ...wolfBite, order: 50 }]),
+    'Leads the Wolf Pack and orders the bite.', 'On N0, learn the Pack and Defector. From N1, choose the Pack’s bite target.', [wolfIntro, wolfBite]),
   role(ROLE.packWolf, 'Pack Wolf', FACTION.wolves, ['Wolf Pack', 'Attack'], [TRAIT.werewolf, TRAIT.wolfAttacker, TRAIT.corrupt, TRAIT.shadow],
     'Supports the strongest living Werewolf.', 'On setup, learn the Pack and Defector. If no stronger attacker remains, choose the Pack’s bite target.', [wolfIntro, { ...wolfBite, order: 51 }]),
   role(ROLE.wolfPup, 'Wolf Pup', FACTION.wolves, ['Wolf Pack', 'Transformation'], [TRAIT.werewolf, TRAIT.wolfPup, TRAIT.corrupt, TRAIT.shadow],
@@ -76,8 +86,17 @@ const roles: RoleDefinition[] = [
       { id: `${ROLE.wolfPup}.grow`, name: 'Grow into the Pack', kind: 'passive', trigger: 'morning.beforeVictory', condition: { op: 'count', selector: { kind: 'trait', trait: TRAIT.werewolf, life: 'alive' }, compare: 'eq', value: 1 }, effects: [{ type: 'transformRole', targets: { kind: 'self' }, roleId: ROLE.packWolf }] },
     ]),
   role(ROLE.defector, 'Defector', FACTION.wolves, ['Wolf Pack', 'Survivor'], [TRAIT.defector],
-    'A human Wolf ally who wakes if bitten.', 'The Wolves learn the Defector on setup. A shadow attack does not kill the Defector; instead they learn the living Wolf Pack.', [
-      { id: `${ROLE.defector}.wake`, name: 'Wake to the Pack', kind: 'passive', trigger: 'attack.resolving', condition: { op: 'all', conditions: [{ op: 'targetIsSelf' }, { op: 'event', field: 'attackType', compare: 'eq', value: 'shadow' }] }, effects: [{ type: 'preventEvent', reason: 'The Defector survives the Pack attack.' }, { type: 'learnFactionMembers', faction: FACTION.wolves }] },
+    'A human Wolf ally who wakes if bitten.', 'The wolves learn the Defector on setup. The Defector survives a bite, learns the living Pack and wakes with the wolves on future nights.', [
+      { id: `${ROLE.defector}.wake`, name: 'Wake to the Pack', kind: 'passive', trigger: 'attack.resolving', condition: { op: 'all', conditions: [{ op: 'targetIsSelf' }, { op: 'event', field: 'attackType', compare: 'eq', value: 'shadow' }] }, effects: [
+        { type: 'preventEvent', reason: 'The Defector survives the Pack attack.' },
+        { type: 'conditional', condition: { op: 'not', condition: { op: 'hasStatus', subject: 'self', status: awakenedDefector.id } }, effects: [
+          { type: 'addStatus', targets: { kind: 'self' }, status: awakenedDefector, duration: 'permanent' },
+          { type: 'learnFactionMembers', faction: FACTION.wolves, wake: {
+            instruction: 'Privately show the Defector who to wake with each night.',
+            message: 'You’ve joined the Pack. Wake with these players every night.',
+          } },
+        ] },
+      ] },
     ], [], ['shadow-attacks', 'private-information']),
   role(ROLE.clairvoyant, 'Clairvoyant', FACTION.village, ['Information', 'Night'], [TRAIT.mystic],
     'Checks whether one player is Corrupt.', 'Each night, select one living player and privately learn whether they have the Corrupt trait.', [

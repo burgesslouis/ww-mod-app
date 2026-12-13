@@ -9,7 +9,7 @@ function effectIdentifiesHag(effects: Effect[]): boolean {
   return effects.some((effect) => effect.type === 'learnRoleIdentity' && effect.roleId === D.hag
     || effect.type === 'conditional' && (effectIdentifiesHag(effect.effects) || effectIdentifiesHag(effect.otherwise ?? [])))
 }
-import { applyCommand, availableCommand, createInitialState, effectiveProperties, evaluateVictoryForTest, executeAbilityForTest, factionName, killPlayerForTest, resolveAttackForTest, resolveAttacksForTest, resolveMorningForTest, validateSetup } from '../engine/engine'
+import { applyCommand, availableCommand, createInitialState, effectiveProperties, evaluateVictoryForTest, executeAbilityForTest, factionName, killPlayerForTest, remainingNightSteps, resolveAttackForTest, resolveAttacksForTest, resolveMorningForTest, validateSetup } from '../engine/engine'
 
 const allRoles = [...BASE_PACK.roles, ...DARKEST_NIGHT_ROLES, ...HIDDEN_MOTIVES_ROLES]
 
@@ -582,9 +582,11 @@ describe('Official faction and action interactions', () => {
   it('gives the Pack one bite even with an Outcast and transformed Shapeshifter', () => {
     const state = at([D.shapeshifter, D.outcastWolf, ROLE.alphaWolf, ROLE.farmer], 'night.actions')
     const after = choose(state, ['p0'])
-    expect(availableCommand(after)).toMatchObject({ actorId: 'p2' })
+    expect(availableCommand(after)).toMatchObject({ actorId: 'p2', participantIds: ['p0', 'p1', 'p2'] })
     const bitten = choose(after, ['p3'])
     expect(bitten.events.filter(event => event.type === 'attack.attempted')).toHaveLength(1)
+    after.players[2].alive = false
+    expect(availableCommand(after)).toMatchObject({ actorId: 'p1', participantIds: ['p0', 'p1'] })
   })
 
   it('limits Nosferatu to tonight’s deaths and resolves backlash after attacks', () => {
@@ -593,6 +595,15 @@ describe('Official faction and action interactions', () => {
     const fresh = killPlayerForTest(state, 'p1')
     expect(availableCommand(fresh)).toMatchObject({ candidates: ['p1'] })
     expect(choose(fresh, ['p1']).players[0].alive).toBe(false)
+  })
+
+  it('calls the wolves once and passes control to the Lone Wolf only once the Pack is gone', () => {
+    const state = at([D.loneWolf, ROLE.packWolf, ROLE.sinner], 'night.actions')
+    expect(availableCommand(state)).toMatchObject({ actorId: 'p1', participantIds: ['p0', 'p1'] })
+    expect(remainingNightSteps(state)).toEqual(['Werewolves · Player 2', 'Night attacks'])
+    state.players[1].alive = false
+    expect(remainingNightSteps(state)).toEqual(['Werewolves · Player 1', 'Night attacks'])
+    expect(availableCommand(state)).toMatchObject({ actorId: 'p0', candidates: ['p2'] })
   })
 
   it('resolves a Poacher signal before a lone Werewolf attacks', () => {

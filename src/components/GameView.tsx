@@ -1,5 +1,5 @@
 import VoteEntry from './VoteEntry'
-import MorningReport from './MorningReport'
+import MorningReport, { PrivateOutcomes } from './MorningReport'
 import { usePhoneLayout, PrivateResult, ModeratorInstruction, Resolved, ReadAloudCaption, PlayerFacingInformation } from './InformationDisplay'
 import { Privacy, HideScreen } from './Privacy'
 import { useLocal } from '../ui/gameNight'
@@ -7,11 +7,11 @@ import TableView, { PlayerLookup } from './TableView'
 import Discussion from './Discussion'
 import { History as Timeline, Finish, stepName, Explanation } from './History'
 import { roleSummary } from '../ui/labels'
-import { BookOpen, Moon, MoonStar, Sun, Sunrise, Search, Ellipsis, Home, AlertTriangle, ArrowRight, Check, ChevronDown, History, Plus, RotateCcw, RotateCw, Settings2, Users, X } from 'lucide-react'
+import { BookOpen, ListOrdered, Moon, MoonStar, Sun, Sunrise, Search, Ellipsis, Home, AlertTriangle, ArrowRight, Check, ChevronDown, History, Plus, RotateCcw, RotateCw, Settings2, Users, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Effect, GameCommand, GameSession, PhaseDefinition, PlayerState, RoleDefinition, VoteState } from '../domain/types'
-import { availableCommand, currentState, restore, phasePeriod } from '../engine/engine'
+import { availableCommand, currentState, restore, phasePeriod, remainingNightSteps } from '../engine/engine'
 import ReorderableList from './ReorderableList'
 
 interface Props {
@@ -54,6 +54,7 @@ export default function GameView({ session, roles, onRematch, onChange, onExit, 
   const [nightColours, setNightColours] = useLocal<'Auto' | 'On' | 'Off'>('night-colours', 'Auto')
   const [awake, setAwake] = useState(false)
   const [showTable, setShowTable] = useState(false)
+  const [showOrder, setShowOrder] = useState(false)
   const [showTrace, setShowTrace] = useState(false)
   const [overrideId, setOverrideId] = useState<string>()
   const [undoNotice, notifyUndo] = useState('')
@@ -120,6 +121,16 @@ export default function GameView({ session, roles, onRematch, onChange, onExit, 
   const compact = phone || playerFacing
   const showContext = !morning && !playerFacing
   const noTargets = pending.type === 'choose' && !pending.candidates.length && pending.max > 0
+  const groupChoice = ability?.wakeGroup ? actor : undefined
+  const groupName = ability?.wakeGroup?.label ?? ability?.simultaneous?.label
+  const sleepCue = night && groupName && <p className="sleep-cue"><Moon aria-hidden="true" />
+    {state.setup.silentNight ? 'Signal the group to go back to sleep.' : `“${groupName}, please go back to sleep.”`}
+  </p>
+  const decision = groupChoice && pending.type === 'choose' && <>
+    <div className="acting-player"><strong>{groupChoice.name} decides</strong></div>
+    {!pending.wake && pending.participantIds && pending.participantIds.length > 1 &&
+      <p className="phase-instruction">Wake {formatList(pending.participantIds.map(label))} together</p>}
+  </>
   const roleHeading = pending.type === 'choose' && !pending.participantLabel && actor && ability &&
     ability.kind !== 'shared-faction' ? roleFor(actor.roleId)?.meta.name : undefined
   const heading = wake && pending.type === 'choose' ? pending.participantLabel ?? roleHeading ?? ability?.name : roleHeading
@@ -127,6 +138,7 @@ export default function GameView({ session, roles, onRematch, onChange, onExit, 
   const prompt = !ability?.turnDependency && ability?.callout?.trim()
   const undoButton = <button className="icon-button" onClick={undoLast} disabled={saving || session.cursor <= 0} aria-label="Undo" title="Undo"><RotateCcw /></button>
   const gameActions = <>
+    {night && <button className="icon-button" onClick={() => setShowOrder(true)}><ListOrdered /> Night order</button>}
     {onReturnToSetup && canReturnToSetup(session) && <button className="icon-button edit-setup-button" onClick={onReturnToSetup}><Settings2 /> Edit setup</button>}
     {compact && <button className="icon-button" onClick={() => setLookup('')}><Search /> Player lookup</button>}
     <button className="icon-button" onClick={() => setShowPlayers(true)}><Users /> Players</button>
@@ -146,6 +158,7 @@ export default function GameView({ session, roles, onRematch, onChange, onExit, 
     setSelected([])
     setError('')
     setShowTable(false)
+    setShowOrder(false)
     if (menu.current?.open) menu.current.close()
   }, [state])
   useLayoutEffect(() => {
@@ -199,12 +212,18 @@ export default function GameView({ session, roles, onRematch, onChange, onExit, 
           {!voteResult && !(pending.type === 'advance' && pending.privateResult) &&
             <h1>{morning ? 'Morning announcements' : phaseTitle(heading ?? pending.title)}</h1>}
           {pending.type === 'choose' && (wake ? <>
-            <p className="wake-instruction">{wake}</p>
+            <div className="wake-cue">
+              <p className="wake-instruction">{wake}</p>
+              {decision}
+            </div>
             <button className="primary command-button" onClick={() => { setShowTable(false); setAwake(true) }}>Continue <ArrowRight /></button>
           </> : <>
+            {decision}
             {roleHeading && actor && !awake && <div className="acting-player">{pending.wake ?? actor.name}</div>}
             {pending.caption && <ReadAloudCaption>{pending.caption}</ReadAloudCaption>}
-            {!ready && !noTargets && (prompt
+            {groupChoice && pending.max > 1
+              ? <p className="phase-instruction"><strong>Double bite</strong> · Choose up to {pending.max} players tonight.</p>
+              : !ready && !noTargets && (prompt
               ? !pending.caption && <p className="phase-instruction">{prompt[0].toUpperCase() + prompt.slice(1)}</p>
               : <ModeratorInstruction>{pending.instructions}</ModeratorInstruction>)}
             <PlayerFacingInformation participantIds={pending.participantLabel ? pending.participantIds : undefined} information={pending.information} label={label} />
@@ -221,7 +240,11 @@ export default function GameView({ session, roles, onRematch, onChange, onExit, 
             })}</div>}
             {noTargets && <div className="empty-action">No eligible targets. The power remains available.</div>}
             {(!instant || pending.min === 0) && <div className={pending.max > 0 && !noTargets ? 'target-actions' : 'role-continue'}>
-              {selected.length > 0 && <div className="chosen-names" role="status">{formatList(selected.map(label))}</div>}
+              {selected.length > 0 && <div className="chosen-names" role="status">
+                {groupChoice && `${groupChoice.name} has chosen `}{formatList(selected.map(label))}
+                {groupChoice && <button className="icon-button" disabled={saving} onClick={() => setSelected([])}>Change</button>}
+              </div>}
+              {sleepCue}
               <button className="primary command-button" disabled={saving || selected.length < pending.min || selected.length > pending.max} onClick={() => submit({ type: 'choose', actorId: pending.actorId, abilityId: pending.abilityId, targets: selected })}>{ready ? 'Ready' : noTargets ? 'Continue' : selected.length < pending.min ? pending.min === 1 ? 'Choose a target' : `Choose ${pending.min} targets` : selected.length ? `Confirm ${selected.length} selection${selected.length === 1 ? '' : 's'}` : pending.max === 0 ? 'Confirm' : 'Skip'} <ArrowRight /></button>
             </div>}
           </>)}
@@ -233,7 +256,10 @@ export default function GameView({ session, roles, onRematch, onChange, onExit, 
               {pending.resolved.map((line, i) => <p key={i}>{line}</p>)}
             </div>}
             {pending.caption && <ReadAloudCaption title={voteResult ? pending.title : undefined}>{pending.caption}</ReadAloudCaption>}
-            {morning ? <MorningReport report={morning} />
+            {morning ? <>
+                  <MorningReport report={morning} />
+                  {morning.privateOutcomes && <PrivateOutcomes outcomes={morning.privateOutcomes} />}
+                </>
               : pending.discussion ? <Discussion key={state.cycle} sessionId={session.id} state={state} lookup={setLookup} />
               : pending.kind === 'bite-reveal' && pending.targetIds?.length ? <section className="bite-private-reveal" role="status">
                   <div><AlertTriangle /><span>{label(pending.targetIds[0])}</span><strong>YOU HAVE BEEN BITTEN</strong>
@@ -280,6 +306,13 @@ export default function GameView({ session, roles, onRematch, onChange, onExit, 
 
     {lookup !== undefined && <PlayerLookup session={session} initial={lookup} close={() => setLookup(undefined)}
       edit={id => { setLookup(undefined); setOverrideId(id) }} />}
+    {showOrder && <Drawer title="Night order" onClose={() => setShowOrder(false)}>
+      <p className="muted">Moderator only. Remaining steps can change as players act.</p>
+      <ol className="remaining-steps">
+        {remainingNightSteps(state).map((step, i) => <li key={i}>{step}</li>)}
+        <li>Morning</li>
+      </ol>
+    </Drawer>}
     {showTrace && <Drawer title="Game history" onClose={() => setShowTrace(false)}>
       <Timeline session={session} restore={async index => {
         try {
