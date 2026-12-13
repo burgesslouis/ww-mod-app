@@ -14,7 +14,9 @@ test('a fresh game can reopen its setup with the original values', async ({ page
     await page.getByLabel(`${name} in play`, { exact: true }).check()
   }
   await page.getByRole('button', { name: /^Continue$/ }).click()
+  await page.getByRole('button', { name: /^Continue$/ }).click()
   await page.getByRole('button', { name: /Deal roles & begin/i }).click()
+  await page.getByRole('button', { name: 'More game actions' }).click()
   await expect(page.getByRole('button', { name: /Edit setup/i })).toBeVisible()
   await page.getByRole('button', { name: /Edit setup/i }).click()
   await expect(page.getByRole('heading', { name: 'Choose role packs' })).toBeVisible()

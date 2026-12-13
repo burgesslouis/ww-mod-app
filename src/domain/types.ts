@@ -97,11 +97,12 @@ export type Condition =
   | { op: 'targetRoleHasTrait'; trait: string }
   | { op: 'packSelected'; packId: string }
   | { op: 'publicRolePossible'; roleId: string }
-  | { op: 'cycle'; compare: CompareOperator; value: number }
+  | { op: 'cycle'; compare: CompareOperator; value: number | { state: string } }
+  | { op: 'day'; compare: CompareOperator; value: number | { state: string } }
   | { op: 'state'; key: string; compare: CompareOperator; value: unknown }
   | { op: 'fact'; key: string; compare: CompareOperator; value: unknown }
   | { op: 'event'; field: string; compare: CompareOperator; value: unknown }
-  | { op: 'count'; selector: Selector; compare: CompareOperator; value: number | { constant: string } }
+  | { op: 'count'; selector: Selector; compare: CompareOperator; value: number | { constant: string } | { state: string } }
 
 export type Selector =
   | { kind: 'self' }
@@ -124,6 +125,10 @@ export interface TargetSpec {
   max: number
   selector: Selector
   excludeSelf?: boolean
+  excludePreviousStatus?: string
+  tonightOnly?: boolean
+  ballotOnly?: boolean
+  allowAll?: boolean
   distinct?: boolean
   allowNone?: boolean
   excludeTraits?: string[]
@@ -149,7 +154,7 @@ export interface AttackModifiers {
 
 export type Effect =
   | { type: 'inspectTrait'; targets: Selector; trait: string; positive: string; negative: string; rememberAs?: string }
-  | { type: 'inspectFaction'; targets: Selector; faction: string; positive: string; negative: string }
+  | { type: 'inspectFaction'; rememberAs?: string; targets: Selector; faction: string; positive: string; negative: string }
   | { type: 'inspectStatus'; targets: Selector; status: string; positive?: string; negative: string }
   | { type: 'learnRolesAbsent'; minimum: number | { constant: string } }
   | { type: 'learnRoleIdentity'; roleId: string }
@@ -223,9 +228,11 @@ export interface TurnDependency {
     | { kind: 'roleTrait'; trait: string }
   placement: 'before' | 'after'
   requiresSpokenCall: boolean
+  reaction?: 'observe' | 'kill' | 'recruit'
 }
 
 export interface AbilityDefinition {
+  persistsAfterDeath?: boolean
   id: string
   name: string
   kind: 'active' | 'passive' | 'shared-faction' | 'status'
@@ -243,6 +250,8 @@ export interface AbilityDefinition {
   instructions?: string
   /** Action phrase read after “wake up and”, for example “check a player for corruption”. */
   callout?: string
+  /** Private values configured for this role at setup and shown with its action. */
+  privateInformation?: Array<{ label: string; optionKey: string }>
   requires?: string[]
   dependencyBarrier?: string
   simultaneous?: { id: string; label: string }
@@ -325,10 +334,13 @@ export interface GameSetup {
   /** Prepared information, keyed by role ID and ability ID, independent of seat allocation. */
   absentRoleSelections?: Record<string, Record<string, string[]>>
   nightOrder?: string[]
+  discussionSeconds?: number
   silentNight?: boolean
   /** Non-blocking notices produced while loading or migrating a saved setup. */
   setupWarnings?: string[]
   factionPolicies?: Record<string, { faction: string; winScope: FactionWinScope }>
+  /** Per-role hidden options copied into the role state of every dealt copy. */
+  roleOptions?: Record<string, Record<string, unknown>>
   distributeRolesInApp?: boolean
   seed: number
   rules?: { scenario: ScenarioDefinition; roles: RoleDefinition[] }
@@ -362,8 +374,16 @@ export interface VoteState {
   candidates: string[]
   raw: Record<string, number>
   effective: Record<string, number>
+  adjustments?: Record<string, string[]>
   expected: number
   acceptedInvalid: boolean
+}
+
+export interface ModeratorCue {
+  caption?: string
+  resolved?: string[]
+  kind?: 'tap' | 'step' | 'bite-reveal' | 'morning' | 'vote-result'
+  targetIds?: string[]
 }
 
 export interface GameEvent {
@@ -407,7 +427,8 @@ export interface GameState {
   ballot: string[]
   attacks: Array<{ id: string; actorId?: string; targetId: string; type: string; prevented?: boolean; redirectedFrom?: string; modifiers?: AttackModifiers; /** @deprecated legacy saved attack field */ notifyTargetOnHit?: boolean; /** @deprecated legacy saved attack field */ healable?: boolean }>
   pendingDeaths: Array<{ playerId: string; cause: string; timing: 'now' | 'next-morning'; sourceDeathPlayerId?: string; reportAsNightDeath?: boolean; spiritEligible?: boolean }>
-  pendingAnnouncements: Array<{ message: string; category: string; visibility: 'moderator' | 'public'; title?: string; actionLabel?: string; kind?: 'tap' | 'step'; targetIds?: string[] }>
+  morningReport?: { day: number; lines: Array<{ category: string; message: string; names?: string[] }> }
+  pendingAnnouncements: Array<ModeratorCue & { answers?: Answer[]; message: string; category: string; visibility: 'moderator' | 'public'; title?: string; actionLabel?: string }>
   pendingSpiritAssignments: string[]
   personalWinners: Array<{ playerId: string; reason: string }>
   personalLosers: Array<{ playerId: string; reason: string }>
@@ -437,11 +458,28 @@ export type OverrideOperation =
   | { type: 'tally'; totals: Record<string, number> }
   | { type: 'phase'; pipeline: 'setup' | 'cycle'; phaseIndex: number }
   | { type: 'victory'; winners: string[]; factions: string[]; reason: string }
+  | { type: 'reorderPlayers'; playerIds: string[] }
+  | { type: 'addPlayer'; player: { id: string; name: string; roleId: string } }
+
+export interface Answer {
+  subject?: string
+  value: string
+  items?: string[]
+  tone: 'danger' | 'mystic' | 'positive' | 'neutral' | 'information'
+}
+
+export interface PrivateInformationItem {
+  roleNames?: string[]
+  label: string
+  value: string
+  status: 'in-play' | 'not-in-play' | 'information'
+  playerIds?: string[]
+}
 
 export type PendingCommand =
-  | { type: 'choose'; actorId: string; abilityId: string; title: string; instructions: string; candidates: string[]; min: number; max: number; allowNone: boolean; participantIds?: string[]; information?: Array<{ label: string; value: string; status: 'in-play' | 'not-in-play' }> }
-  | { type: 'vote'; title: string; candidates: string[]; expected: number; existing: Record<string, number> }
-  | { type: 'advance'; title: string; description: string; actionLabel?: string; kind?: 'tap' | 'step'; targetIds?: string[] }
+  | { type: 'choose'; actorId: string; abilityId: string; title: string; instructions: string; wake?: string; caption?: string; candidates: string[]; min: number; max: number; allowNone: boolean; participantIds?: string[]; participantLabel?: string; information?: PrivateInformationItem[] }
+  | { type: 'vote'; title: string; candidates: string[]; expected: number }
+  | ModeratorCue & { type: 'advance'; answers?: Answer[]; privateResult?: boolean; discussion?: boolean; title: string; description: string; actionLabel?: string }
   | { type: 'game-over'; title: string; winners: string[]; factions: string[] }
 
 export interface SessionSnapshot { state: GameState; command?: GameCommand }

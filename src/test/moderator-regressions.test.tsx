@@ -68,15 +68,20 @@ describe('Audit: gameplay regressions', () => {
   })
   it.each([[H.thief, 'interrupt'], [H.guildMaster, 'recruit'], [H.assassin, 'kill']])('skipping %s preserves its power; using it consumes it', (roleId, suffix) => {
     const abilityId = `${roleId}.${suffix}`
-    let state = createInitialState(makeSetup([roleId, ROLE.farmer, ROLE.alphaWolf, ROLE.farmer]))
+    const setup = makeSetup([roleId, ROLE.farmer, ROLE.alphaWolf, ROLE.farmer])
+    setup.silentNight = false
+    setup.publicRoles.push({ roleId: ROLE.wizard, min: 0, max: 1 })
+    let state = createInitialState(setup)
     state = choose(phase(state, 'official.night.actions'), [], abilityId)
     expect(state.players[0].roleState[`ability-used:${abilityId}`]).not.toBe(true)
-    state = choose(phase(state, 'official.night.actions', 2), ['p1'], abilityId)
+    state = choose(phase(state, 'official.night.actions', 2), [roleId === H.thief ? 'p0' : 'p1'], abilityId)
     expect(state.players[0].roleState[`ability-used:${abilityId}`]).toBe(true)
     expect(availableCommand(phase(state, 'official.night.actions', 3))).not.toMatchObject({ abilityId })
   })
   it('skipping the Assassin must preserve its once-per-game power', () => {
-    let state = createInitialState(makeSetup([H.assassin, ROLE.farmer, ROLE.alphaWolf, ROLE.farmer]))
+    const setup = makeSetup([H.assassin, ROLE.wizard, ROLE.alphaWolf, ROLE.farmer])
+    setup.silentNight = false
+    let state = createInitialState(setup)
     state = choose(phase(state, 'official.night.actions'), [], `${H.assassin}.kill`)
     expect(state.players[0].roleState[`ability-used:${H.assassin}.kill`]).not.toBe(true)
     expect(availableCommand(phase(state, 'official.night.actions', 2))).toMatchObject({ type: 'choose', abilityId: `${H.assassin}.kill` })
@@ -121,7 +126,7 @@ describe('Audit: gameplay regressions', () => {
   it('Vagrant still earns its six-player morning victory', () => {
     const state = evaluateVictoryForTest(createInitialState(makeSetup([D.vagrant, ROLE.alphaWolf, ROLE.farmer, ROLE.farmer, ROLE.witch, ROLE.wizard])))
     expect(state.players[0].alive).toBe(false)
-    expect(state.personalWinners).toContainEqual({ playerId: 'p0', reason: 'Survived a night with six or fewer players.' })
+    expect(state.personalWinners).toContainEqual({ playerId: 'p0', reason: 'Survived the required night.' })
   })
   it('a Necromancer ritual victory must include the Goblin', () => {
     let state = createInitialState(makeSetup([D.necromancer, H.goblin, H.leprechaun, ROLE.farmer]))
@@ -189,6 +194,10 @@ describe('Audit: editor and setup interactions', () => {
     setup.silentNight = false
     const session = createSession(setup)
     render(<GameView session={session} roles={allRoles} onChange={() => {}} onExit={() => {}} onUndo={() => {}} onRedo={() => {}} onCommand={() => {}} />)
+    const menu = screen.getByLabelText('Game actions') as HTMLDialogElement
+    menu.showModal = () => { menu.open = true }
+    menu.close = () => { menu.open = false }
+    fireEvent.click(screen.getByRole('button', { name: 'More game actions' }))
     fireEvent.click(screen.getByRole('button', { name: /Override/i }))
     fireEvent.change(screen.getByLabelText('Change'), { target: { value: 'ability' } })
     expect(screen.getByLabelText('Ability')).toHaveValue(`${ROLE.witch}.protect`)
@@ -224,12 +233,15 @@ describe('Audit: editor and setup interactions', () => {
     next()
     for (const name of ['Alpha Wolf', 'Clairvoyant', 'Wizard', 'Medium', 'Witch', 'Healer']) fireEvent.click(screen.getByLabelText(`${name} in play`))
     next()
+    next()
     fireEvent.click(screen.getByRole('button', { name: /Gardened allocation/i }))
     fireEvent.change(container.querySelector('.assignment-list select')!, { target: { value: ROLE.alphaWolf } })
     expect(screen.getByRole('button', { name: /Deal roles & begin/i })).not.toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: /^Back$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^Back$/i }))
     fireEvent.click(screen.getByLabelText('Alpha Wolf in play'))
     fireEvent.click(screen.getByLabelText('Sinner in play'))
+    next()
     next()
     expect((container.querySelector('.assignment-list select') as HTMLSelectElement).value).toBe('')
     expect(container.querySelector('.validation-box')).toBeNull()
@@ -238,7 +250,7 @@ describe('Audit: editor and setup interactions', () => {
   it('hides the Medium Spirit check from night order when no Spirit is possible', () => {
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     render(<SetupWizard roles={allRoles} packs={[BASE_PACK, DARKEST_NIGHT_PACK, HIDDEN_MOTIVES_PACK]} scenarios={[OFFICIAL_SCENARIO]} initialSetup={makeSetup([ROLE.medium, ROLE.farmer, ROLE.farmer])} onCancel={() => {}} onStart={() => {}} />)
-    for (let step = 0; step < 3; step += 1) fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }))
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }))
     expect(screen.queryByText('Check for a Spirit')).toBeNull()
   })
   it('restores possible Spirits and shows the Medium Spirit check when editing a setup', () => {
@@ -247,7 +259,7 @@ describe('Audit: editor and setup interactions', () => {
     setup.publicRoles.push({ roleId: H.ghost, min: 0, max: 1 })
     setup.nightOrder = OFFICIAL_SCENARIO.nightOrder.filter((abilityId) => abilityId !== `${ROLE.medium}.spirit-check`)
     render(<SetupWizard roles={allRoles} packs={[BASE_PACK, DARKEST_NIGHT_PACK, HIDDEN_MOTIVES_PACK]} scenarios={[OFFICIAL_SCENARIO]} initialSetup={setup} onCancel={() => {}} onStart={() => {}} />)
-    for (let step = 0; step < 3; step += 1) fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }))
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }))
     expect(screen.getByText('Check for a Spirit')).toBeInTheDocument()
   })
   it('releases excess copies without disturbing other gardened seats', () => {

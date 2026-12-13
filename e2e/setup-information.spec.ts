@@ -14,8 +14,9 @@ for (const cards of [false, true]) test(`Monk information is prepared before ${c
     if (['Monk', 'Sinner', 'Alpha Wolf'].includes(name)) await page.getByLabel(`${name} in play`, { exact: true }).check()
   }
   await page.getByRole('button', { name: /^Continue$/ }).click()
+  if (cards) await page.getByRole('radio', { name: /Silent Night/ }).click()
+  await page.getByRole('button', { name: /^Continue$/ }).click()
   if (cards) {
-    await page.getByRole('button', { name: /Silent Night/ }).click()
     await page.getByRole('button', { name: /Use app to distribute roles/ }).click()
   }
   await page.getByRole('button', { name: /Gardened allocation/ }).click()
@@ -40,21 +41,31 @@ for (const cards of [false, true]) test(`Monk information is prepared before ${c
     }
     await page.getByRole('button', { name: /Begin game/ }).click()
   }
-  await expect(page.locator('.phase-card h1')).toHaveText('Alex · Absent roles')
-  await expect(page.locator('.phase-instruction')).toContainText('Tell this player the absent roles shown below')
-  if (cards) await expect(page.locator('.phase-instruction')).not.toContainText('Say “')
-  else await expect(page.locator('.phase-instruction')).toContainText('Say “Monk, wake up and learn which possible roles are absent.”')
-  await expect(page.locator('.action-information')).toContainText('Bard and Innkeeper')
+  await expect(page.locator('.phase-card h1')).toHaveText('Monk')
+  if (cards) {
+    await expect(page.locator('.wake-instruction')).toHaveText('Wake Alex')
+    await expect(page.locator('.absent-list, .read-aloud-caption')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  } else {
+    await expect(page.locator('.acting-player')).toHaveText('Alex')
+    await expect(page.locator('.read-aloud-caption')).toContainText('“Monk, please wake up and learn which possible roles are absent.”')
+  }
+  await expect(page.locator('.absent-list strong')).toHaveText(['Bard', 'Innkeeper'])
   await expect(page.locator('.target-grid button')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Show privately' })).toHaveCount(0)
+  await expect(page.locator('.game-page')).not.toContainText('Alpha Wolf')
+  await expect(page.locator('.absent-list')).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: testInfo.outputPath('private-monk.png') })
   await page.evaluate(async () => { await navigator.serviceWorker.ready })
   await context.setOffline(true)
   await page.reload()
   await page.getByRole('button', { name: /Resume game/i }).click()
-  await expect(page.locator('.action-information')).toContainText('Bard and Innkeeper')
-  await expect(page.getByRole('button', { name: /^Confirm$/ })).toBeEnabled()
+  if (cards) await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(page.locator('.absent-list strong')).toHaveText(['Bard', 'Innkeeper'])
+  await expect(page.getByRole('button', { name: /^Ready$/ })).toBeEnabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('monk-night-zero.png') })
-  await page.getByRole('button', { name: /^Confirm$/ }).click()
-  await expect(page.locator('.phase-card h1')).toHaveText('Wolf Pack · Meet the Pack')
+  await page.getByRole('button', { name: /^Ready$/ }).click()
+  await expect(page.locator('.phase-card h1')).toHaveText(cards ? 'Wolf Pack' : 'Wolf Pack · Meet the Pack')
   await context.setOffline(false)
 })

@@ -1,19 +1,21 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { clearGameTools, freshSetup } from './ui/gameNight'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { BookOpen, ChevronLeft, Home as HomeIcon, Moon, Plus } from 'lucide-react'
 import { BASE_PACK, BASE_ROLES } from './data/base'
 import { DARKEST_NIGHT_PACK, HIDDEN_MOTIVES_PACK, OFFICIAL_SCENARIO } from './data/expansions'
 import { SCENARIO_ID } from './domain/ids'
-import type { GameSession, PackDefinition, RoleDefinition, ScenarioDefinition, TraitDefinition } from './domain/types'
+import type { GameSetup, GameSession, PackDefinition, RoleDefinition, ScenarioDefinition, TraitDefinition } from './domain/types'
 import { applyToSession, createSession, currentState, redo, undo } from './engine/engine'
 import { deleteSession, listArtifacts, saveSession, seedBuiltIns } from './storage/db'
 import HomeScreen from './components/HomeScreen'
 import SetupWizard from './components/SetupWizard'
-import GameView, { canReturnToSetup } from './components/GameView'
-import Library from './components/Library'
-import Editor from './components/Editor'
 import RoleDistribution from './components/RoleDistribution'
 import { createRoleDeal } from './engine/dealing'
 import { appUpdater, type AppUpdater } from './pwa/updates'
+
+const GameView = lazy(() => import('./components/GameView'))
+const Editor = lazy(() => import('./components/Editor'))
+const Library = lazy(() => import('./components/Library'))
 
 type Screen = 'home' | 'setup' | 'game' | 'library' | 'editor'
 const logoUrl = `${import.meta.env.BASE_URL}lantern-logo.png`
@@ -26,6 +28,18 @@ export default function App({ updater = appUpdater }: { updater?: AppUpdater }) 
   const [artifacts, setArtifacts] = useState<Artifact[]>([])
   const [editArtifact, setEditArtifact] = useState<Artifact | null>(null)
   const [editingSetupSessionId, setEditingSetupSessionId] = useState<string | null>(null)
+  const [draft, setDraft] = useState<{ setup?: GameSetup; step: number }>({ step: 0 })
+  function newGame(setup?: GameSetup, step = 0) {
+    setEditingSetupSessionId(null)
+    setDraft({ setup, step })
+    setScreen('setup')
+  }
+  function rematch(review: boolean) {
+    if (!session) return
+    const state = currentState(session)
+    const setup = freshSetup(state.setup, state.players)
+    newGame(setup, review ? 2 : 4)
+  }
   const [ready, setReady] = useState(false)
 
   const refreshArtifacts = useCallback(async () => setArtifacts(await listArtifacts()), [])
@@ -48,10 +62,11 @@ export default function App({ updater = appUpdater }: { updater?: AppUpdater }) 
     return [...catalogue.values()].sort((left, right) => left.label.localeCompare(right.label))
   }, [roles])
 
-  async function openSession(next: GameSession) { await saveSession(next); setSession(next); setEditingSetupSessionId(null); setScreen('game') }
+  function openSession(next: GameSession) { setSession(next); setEditingSetupSessionId(null); setScreen('game') }
   async function updateSession(next: GameSession) { await saveSession(next); setSession(next) }
-  async function removeSession(target: GameSession) {
+  async function removeSession(target: Pick<GameSession, 'id'>) {
     await deleteSession(target.id)
+    clearGameTools(target.id)
     if (session?.id === target.id) setSession(null)
     if (editingSetupSessionId === target.id) setEditingSetupSessionId(null)
   }
@@ -71,21 +86,24 @@ export default function App({ updater = appUpdater }: { updater?: AppUpdater }) 
       </header>
 
       <main className={`main-content screen-${screen}`}>
-        {screen === 'home' && <HomeScreen onNew={() => setScreen('setup')} onResume={openSession} onDelete={removeSession} onLibrary={() => setScreen('library')} update={update} onUpdate={updater.apply} />}
-        {screen === 'setup' && <SetupWizard roles={roles} packs={packs} scenarios={scenarios} initialSetup={editingSetupSessionId && session?.id === editingSetupSessionId ? session.setup : undefined} onCancel={() => { setEditingSetupSessionId(null); setScreen(editingSetupSessionId ? 'game' : 'home') }} onStart={(setup) => {
+        {screen === 'home' && <HomeScreen onNew={newGame} onResume={openSession} onDelete={removeSession} onLibrary={() => setScreen('library')} update={update} onUpdate={updater.apply} />}
+        {screen === 'setup' && <SetupWizard roles={roles} packs={packs} scenarios={scenarios} initialStep={editingSetupSessionId ? 0 : draft.step} initialSetup={editingSetupSessionId && session?.id === editingSetupSessionId ? session.setup : draft.setup} onCancel={() => { setEditingSetupSessionId(null); setScreen(editingSetupSessionId ? 'game' : 'home') }} onStart={async setup => {
           const next = (setup.distributeRolesInApp ? createRoleDeal : createSession)(setup, `${new Date().toLocaleDateString()} game`)
           if (editingSetupSessionId && session?.id === editingSetupSessionId) { next.id = session.id; next.createdAt = session.createdAt }
-          return openSession(next)
+          await saveSession(next)
+          openSession(next)
         }} />}
-        {screen === 'game' && session && <GameView session={session} roles={roles} onChange={updateSession} onExit={() => setScreen('home')} onReturnToSetup={canReturnToSetup(session) ? () => { setEditingSetupSessionId(session.id); setScreen('setup') } : undefined} onUndo={() => updateSession(undo(session))} onRedo={() => updateSession(redo(session))} onCommand={(command) => updateSession(applyToSession(session, command))} />}
-        {screen === 'library' && <Library artifacts={artifacts} roles={roles} packs={packs} scenarios={scenarios} traitCatalogue={traits} onRefresh={refreshArtifacts} onEdit={openEditor} />}
-        {screen === 'editor' && editArtifact && <Editor artifact={editArtifact} traitCatalogue={traits} onSaved={async (artifact) => { await refreshArtifacts(); setEditArtifact(artifact) }} onClose={() => setScreen('library')} />}
+        <Suspense fallback={<p role="status">Opening…</p>}>
+          {screen === 'game' && session && <GameView key={session.id} onRematch={rematch} onRules={() => setScreen('library')} session={session} roles={roles} onChange={updateSession} onExit={() => setScreen('home')} onReturnToSetup={() => { setEditingSetupSessionId(session.id); setScreen('setup') }} onUndo={() => updateSession(undo(session))} onRedo={() => updateSession(redo(session))} onCommand={(command) => updateSession(applyToSession(session, command))} />}
+          {screen === 'library' && <Library artifacts={artifacts} roles={roles} packs={packs} scenarios={scenarios} traitCatalogue={traits} onRefresh={refreshArtifacts} onEdit={openEditor} />}
+          {screen === 'editor' && editArtifact && <Editor artifact={editArtifact} traitCatalogue={traits} onSaved={async (artifact) => { await refreshArtifacts(); setEditArtifact(artifact) }} onClose={() => setScreen('library')} />}
+        </Suspense>
       </main>
 
       <nav className="bottom-nav" aria-label="Primary navigation">
         <button className={screen === 'home' ? 'active' : ''} disabled={update.applying} onClick={() => setScreen('home')}><HomeIcon /><span>Home</span></button>
         <button className={screen === 'game' ? 'active' : ''} disabled={!session || update.applying} onClick={() => session && setScreen('game')}><Moon /><span>Game</span></button>
-        <button className={screen === 'setup' ? 'active' : ''} disabled={update.applying} onClick={() => setScreen('setup')}><Plus /><span>New</span></button>
+        <button className={screen === 'setup' ? 'active' : ''} disabled={update.applying} onClick={() => newGame()}><Plus /><span>New</span></button>
         <button className={screen === 'library' || screen === 'editor' ? 'active' : ''} disabled={update.applying} onClick={() => setScreen('library')}><BookOpen /><span>Rules</span></button>
       </nav>
     </div>

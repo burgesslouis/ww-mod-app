@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GameSession, PhaseDefinition } from '../domain/types'
-import { canReturnToSetup, privateResultItems, voteUiContext } from '../components/GameView'
+import { privateResultItems } from '../components/InformationDisplay'
+import { canReturnToSetup, voteUiContext } from '../components/GameView'
 
 const votePhase = (vote: 'nomination' | 'ballot'): PhaseDefinition => ({
   id: `test.${vote}`,

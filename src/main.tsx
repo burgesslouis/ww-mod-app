@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { appUpdater } from './pwa/updates'
 import App from './App'
 import './styles.css'
+import './game-night.css'
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) void appUpdater.start()
 

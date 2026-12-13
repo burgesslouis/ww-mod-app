@@ -6,7 +6,7 @@ import { createAppUpdater } from '../pwa/updates'
 
 vi.mock('../storage/db', () => ({
   seedBuiltIns: vi.fn(async () => {}), listArtifacts: vi.fn(async () => []),
-  listSessions: vi.fn(async () => []), saveSession: vi.fn(async () => {}),
+  listGames: vi.fn(async () => []), saveSession: vi.fn(async () => {}),
 }))
 
 function fixture() {

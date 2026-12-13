@@ -63,7 +63,7 @@ describe('Setup validation and deterministic history', () => {
     const first = availableCommand(state)
     expect(first.type).toBe('choose')
     expect(first.type === 'choose' && first.abilityId).toBe(`${ROLE.clairvoyant}.setup-check`)
-    expect(first.type === 'choose' && first.instructions).toContain('Say “Clairvoyant, wake up and check a player for corruption.”')
+    expect(first.type === 'choose' && first.caption).toBe('Clairvoyant, please wake up and pick a player to check for corruption.')
   })
 
   it('wakes all Wolves together and shows the Pack and Defector once', () => {
@@ -437,7 +437,7 @@ describe('Victory combinations', () => {
     const result = applyCommand(state, { type: 'advance' }).state
     expect(result.gameOver).toBe(true)
     expect(result.events.some((event) => event.visibility === 'public' && event.message.startsWith('Deaths:'))).toBe(false)
-    expect(result.events.some((event) => event.visibility === 'public' && event.message.startsWith('Innkeeper:'))).toBe(false)
+    expect(result.events.some((event) => event.visibility === 'public' && event.data?.category === 'Newsgiver')).toBe(false)
   })
 
   it('allows a dead Guardian to win when the guarded player survives', () => {

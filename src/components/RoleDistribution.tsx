@@ -1,9 +1,10 @@
+import { Privacy, HideScreen } from './Privacy'
 import { ArrowRight, Check, Smartphone } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { GameSession } from '../domain/types'
 import { confirmDealCard, displayDealCards, finishRoleDeal, pickDealCard, remainingDealCards } from '../engine/dealing'
 import { currentState } from '../engine/engine'
-import { moderatorTraits, roleTeamLabel } from '../ui/labels'
+import { moderatorTraits, roleSummary, roleTeamLabel } from '../ui/labels'
 
 const cardBackUrl = `${import.meta.env.BASE_URL}role-card-back.png`
 
@@ -23,7 +24,9 @@ export default function RoleDistribution({ session, onChange }: { session: GameS
   const rules = currentState(session).rules
   const role = rules.roles.find((role) => role.id === selectedCard?.roleId)
   const faction = [...rules.scenario.factions, ...rules.scenario.packs.flatMap((pack) => pack.factions ?? [])].find((faction) => faction.id === role?.faction)
-  const factionLabel = role ? roleTeamLabel(role, faction?.name) : undefined
+  const factionLabel = role && session.setup.roleOptions?.[role.id]?.wolvesOnly
+    ? 'Little Folk · Wolf Pack only'
+    : role ? roleTeamLabel(role, faction?.name) : undefined
   const traitDefinitions = [...rules.scenario.packs.flatMap((pack) => pack.traitDefinitions ?? []), ...(role?.traitDefinitions ?? [])]
 
   useEffect(() => {
@@ -50,8 +53,8 @@ export default function RoleDistribution({ session, onChange }: { session: GameS
     }
   }
 
-  return <main className="role-distribution">
-    <header className="deal-header"><span>WHEREWOLF</span><span>{deal.picks.length} / {session.setup.players.length} ready</span></header>
+  return <Privacy><main className="role-distribution">
+    <header className="deal-header"><span>WHEREWOLF</span><span>{deal.picks.length} / {session.setup.players.length} ready</span><HideScreen /></header>
     {concealed ? <section className="deal-handoff"><p role="status">Saving…</p></section> : !player ? <section className="deal-handoff">
       <Check className="deal-symbol" />
       <h1 ref={heading} tabIndex={-1}>All roles dealt</h1>
@@ -74,7 +77,7 @@ export default function RoleDistribution({ session, onChange }: { session: GameS
             <span className="eyebrow">YOUR ROLE</span>
             <h1 ref={heading} tabIndex={-1}>{role.meta.name}</h1>
             {factionLabel && <p className="deal-faction">{factionLabel}</p>}
-            <p className="deal-summary">{role.text.summary}</p>
+            <p className="deal-summary">{roleSummary(role, session.setup.roleOptions)}</p>
             {role.text.description !== role.text.summary && <p className="deal-description">{role.text.description}</p>}
             {moderatorTraits(role.traits, traitDefinitions).length > 0 && <div className="deal-traits">{moderatorTraits(role.traits, traitDefinitions).map((trait) => {
               return <span key={trait.id} style={{ borderColor: trait.colour }}>{trait.label}</span>
@@ -91,5 +94,5 @@ export default function RoleDistribution({ session, onChange }: { session: GameS
       <div className="deal-card-grid">{cards.map((card, index) => <button className="deal-card-back" key={card.id} disabled={busy} aria-label={`Pick card ${index + 1}`} onClick={() => save((current) => pickDealCard(current, card.id))}><img src={cardBackUrl} alt="" draggable={false} /></button>)}</div>
     </section>}
     {error && <div className="error-banner" role="alert">{error}</div>}
-  </main>
+  </main></Privacy>
 }

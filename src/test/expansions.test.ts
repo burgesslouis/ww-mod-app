@@ -92,21 +92,21 @@ describe('Official expansion defaults', () => {
     expect(state.players[0].roleId).toBe(D.minion)
   })
 
-  it('uses a public conditional faction recommendation without changing the hidden deal', () => {
-    const state = createInitialState(officialSetup([H.corruptGuard, H.spy, ROLE.farmer]))
-    expect(state.players[0].factionOverride).toBe(FACTION.criminals)
+  it('counts the Corrupt Guard as a Criminal even without other Criminal roles', () => {
+    const state = createInitialState(officialSetup([H.corruptGuard, H.guard, ROLE.farmer]))
+    expect(state.rules.roles.find(role => role.id === state.players[0].roleId)?.faction).toBe(FACTION.criminals)
     expect(state.players[0].factionWinScope).toBe('exact')
     expect(state.players[2].factionWinScope).toBe('alignment')
   })
   it('lets every initial Shadow role identify the Hag without waking the Hag to learn Shadows', () => {
-    const recipients = [ROLE.alphaWolf, ROLE.packWolf, ROLE.wolfPup, D.outcastWolf, D.loneWolf, D.vampire, D.nosferatu, D.necromancer, D.possessed]
+    const recipients = [D.igor, ROLE.alphaWolf, ROLE.packWolf, ROLE.wolfPup, D.outcastWolf, D.loneWolf, D.vampire, D.nosferatu, D.necromancer, D.possessed]
     for (const roleId of recipients) {
       const role = allRoles.find((entry) => entry.id === roleId)!
       expect(role.abilities.some((ability) => ability.trigger === 'setup.action' && effectIdentifiesHag(ability.effects)), role.meta.name).toBe(true)
     }
     const hag = allRoles.find((entry) => entry.id === D.hag)!
     expect(hag.abilities.some((ability) => effectIdentifiesHag(ability.effects))).toBe(false)
-    const nonShadowRecipients = [D.igor, D.undertaker, H.corruptGuard, H.goblin]
+    const nonShadowRecipients = [D.undertaker, H.corruptGuard, H.goblin]
     for (const roleId of nonShadowRecipients) {
       const role = allRoles.find((entry) => entry.id === roleId)!
       expect(role.abilities.some((ability) => ability.trigger === 'setup.action' && effectIdentifiesHag(ability.effects)), role.meta.name).toBe(false)
@@ -142,7 +142,7 @@ describe('Official expansion defaults', () => {
     state.pipeline = 'cycle'; state.cycle = 1; state.phaseIndex = OFFICIAL_SCENARIO.cyclePipeline.findIndex((phase) => phase.id === 'official.night.actions'); state.phaseId = 'official.night.actions'
     const command = availableCommand(state)
     expect(command).toMatchObject({ type: 'advance', title: 'Call Vampire' })
-    expect(command.type === 'advance' && command.description).toContain('“Vampire, wake up and choose a player to bite.”')
+    expect(command.type === 'advance' && command.caption).toBe('Vampire, please wake up and choose a player to bite.')
   })
 
   it('gives Vampire its bite on N1', () => {
@@ -152,8 +152,8 @@ describe('Official expansion defaults', () => {
   })
 
   it.each([
-    [ROLE.bard, ROLE.farmer, 'Bard: A Non-Corrupt player was found by the Clairvoyant.'],
-    [ROLE.innkeeper, ROLE.sinner, 'Innkeeper: A Corrupt player was found by the Clairvoyant.'],
+    [ROLE.bard, ROLE.farmer, 'The Bard reports that the Clairvoyant found a Non-Corrupt player.'],
+    [ROLE.innkeeper, ROLE.sinner, 'The Innkeeper reports that the Clairvoyant found a Corrupt player.'],
   ])('announces %s news after N0', (newsgiver, targetRole, expectedNews) => {
     let state = createInitialState(officialSetup([ROLE.clairvoyant, newsgiver, targetRole]))
     const check = availableCommand(state)
@@ -255,7 +255,7 @@ describe('Official expansion defaults', () => {
     expect(pending.type === 'choose' && pending.candidates).toEqual(expect.arrayContaining([ROLE.alphaWolf, ROLE.farmer, D.sensitive]))
   })
 
-  it('makes Hag Hex information negative rather than inverted, starting on N0', () => {
+  it('answers the first Hag check before forcing later checks negative', () => {
     let state = createInitialState(officialSetup([ROLE.clairvoyant, D.hag, ROLE.farmer]))
     const setupCheck = availableCommand(state)
     expect(setupCheck).toMatchObject({ type: 'choose', abilityId: `${ROLE.clairvoyant}.setup-check` })
@@ -264,7 +264,7 @@ describe('Official expansion defaults', () => {
     expect(state.players[0].statuses).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'wherewolf.darkest-night.status.hex', data: expect.objectContaining({ forceNegativeInformation: true }) }),
     ]))
-    expect(state.pendingAnnouncements.map((announcement) => announcement.message)).toContain('Player 2: NOT CORRUPT')
+    expect(state.pendingAnnouncements.map((announcement) => announcement.message)).toContain('Player 2: CORRUPT')
 
     state.pendingAnnouncements = []
     state.pipeline = 'cycle'; state.cycle = 1; state.phaseIndex = OFFICIAL_SCENARIO.cyclePipeline.findIndex((phase) => phase.id === 'official.night.actions'); state.phaseId = 'official.night.actions'
@@ -284,7 +284,9 @@ describe('Official expansion defaults', () => {
     if (protect.type !== 'choose') return
     state = applyCommand(state, { type: 'choose', actorId: protect.actorId, abilityId: protect.abilityId, targets: ['p1'] }).state
     expect(state.players[0].statuses).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'wherewolf.darkest-night.status.hex' })]))
-    expect(state.players[1].statuses.some((status) => status.id === 'wherewolf.base.status.shadow-protection')).toBe(false)
+    expect(state.players[1].statuses.some(status => status.id === 'wherewolf.base.status.shadow-protection')).toBe(true)
+    const later = executeAbilityForTest(state, 'p0', `${ROLE.witch}.protect`, ['p2'])
+    expect(later.players[2].statuses.some(status => status.id === 'wherewolf.base.status.shadow-protection')).toBe(false)
   })
 
   it('lets Witch detect a Curse whenever Necromancer was publicly possible', () => {
@@ -450,5 +452,229 @@ describe('Official expansion defaults', () => {
     state = applyCommand(state, { type: 'choose', actorId: check.actorId, abilityId: check.abilityId, targets: [] }).state
     while (availableCommand(state).type === 'advance' && availableCommand(state).title === 'Result') state = applyCommand(state, { type: 'advance' }).state
     expect(availableCommand(state)).toMatchObject({ type: 'choose', actorId: 'p0', abilityId: `${ROLE.medium}.spirit-check` })
+  })
+})
+
+describe('Official faction and action interactions', () => {
+  function at(ids: string[], id: string, possible = ids) {
+    const state = createInitialState(officialSetup(ids, possible))
+    state.pipeline = 'cycle'
+    state.cycle = 1
+    state.phaseId = 'official.' + id
+    state.phaseIndex = OFFICIAL_SCENARIO.cyclePipeline.findIndex(phase => phase.id === state.phaseId)
+    expect(state.phaseIndex).toBeGreaterThanOrEqual(0)
+    return state
+  }
+
+  function choose(state: ReturnType<typeof at>, targets: string[]) {
+    const pending = availableCommand(state)
+    if (pending.type !== 'choose') throw new Error(JSON.stringify(pending))
+    return applyCommand(state, { type: 'choose', actorId: pending.actorId, abilityId: pending.abilityId, targets }).state
+  }
+
+  it('switches the Village and Criminal outcome when the last loyal Guard dies', () => {
+    const state = createInitialState(officialSetup([H.guard, H.spy, H.lawyer, ROLE.farmer, ROLE.seducer, H.corruptGuard]))
+    expect(state.players[4].factionOverride).toBe(FACTION.city)
+    expect(evaluateVictoryForTest(state).winners).toEqual(['p0', 'p2', 'p3', 'p4'])
+    const end = evaluateVictoryForTest(killPlayerForTest(state, 'p0'))
+    expect(end.winners).toEqual(['p1', 'p2', 'p4', 'p5'])
+    expect(end.winningFactions).toEqual([FACTION.criminals, FACTION.city])
+    const noCriminals = killPlayerForTest(killPlayerForTest(killPlayerForTest(state, 'p0'), 'p1'), 'p5')
+    expect(evaluateVictoryForTest(noCriminals).winningFactions).toContain(FACTION.village)
+  })
+
+  it('keeps Mystic and Inquisition outcomes separate from other Villagers', () => {
+    const state = createInitialState(officialSetup([H.templar, ROLE.wizard, ROLE.farmer]))
+    expect(evaluateVictoryForTest(state).winners).toEqual(['p2'])
+    expect(evaluateVictoryForTest(killPlayerForTest(state, 'p1')).winners).toEqual(['p0', 'p2'])
+  })
+
+  it.each([H.mayor, H.guildMaster, ROLE.farmer])('applies the Lawyer signal to %s before qualification', target => {
+    const state = at([H.lawyer, target, ROLE.sinner, ROLE.alphaWolf], 'day.nomination-actions')
+    expect(availableCommand(state)).toMatchObject({ candidates: ['p1', 'p2', 'p3'] })
+    const after = choose(state, ['p1'])
+    const vote = applyCommand(after, { type: 'vote', totals: target === ROLE.farmer ? { p2: 2, p3: 2 } : { p1: 2, p2: 1, p3: 1 } }).state
+    expect(vote.votes?.effective.p1).toBe(0)
+    expect(vote.ballot.includes('p1')).toBe(target === ROLE.farmer)
+  })
+
+  it('limits Mayor signals to candidates and adds living City plus one, including a City Seducer', () => {
+    const state = at([H.mayor, ROLE.seducer, ROLE.sinner, ROLE.alphaWolf], 'day.ballot-actions')
+    state.ballot = ['p0', 'p2']
+    expect(availableCommand(state)).toMatchObject({ candidates: ['p0', 'p2'] })
+    const after = choose(state, ['p2'])
+    expect(availableCommand(after)).toMatchObject({ type: 'vote', expected: 3 })
+    const vote = applyCommand(after, { type: 'vote', totals: { p0: 2, p2: 1 } }).state
+    expect(vote.votes?.effective).toEqual({ p0: 2, p2: 4 })
+    expect(vote.votes?.adjustments?.p2).toEqual(['Mayor support · City votes (1 → 4)'])
+  })
+
+  it('accepts multiple Merchant votes and discounts votes from other City members', () => {
+    const state = at([H.merchant, H.mayor, ROLE.alphaWolf, ROLE.farmer], 'day.nomination-actions')
+    const after = choose(state, ['p2', 'p3'])
+    expect(availableCommand(after)).toMatchObject({ type: 'vote', expected: 6 })
+    const vote = applyCommand(after, { type: 'vote', totals: { p0: 3, p1: 1, p2: 1, p3: 1 } }).state
+    expect(vote.votes?.effective.p0).toBe(2)
+    expect(vote.votes?.adjustments?.p0).toEqual(['Merchant · City influence (3 → 2)'])
+  })
+
+  it('requires a watching Spy to vote for itself', () => {
+    const state = choose(at([H.spy, ROLE.alphaWolf, ROLE.farmer], 'day.nomination-actions'), ['p0'])
+    expect(() => applyCommand(state, { type: 'vote', totals: { p1: 3 } })).toThrow('self-vote')
+  })
+
+  it('allows multiple Preacher protections only when not accused', () => {
+    const state = at([H.preacher, ROLE.alphaWolf, ROLE.farmer, ROLE.sinner], 'day.ballot-actions')
+    state.ballot = ['p1', 'p2']
+    const after = choose(state, ['p1', 'p2'])
+    const vote = applyCommand(after, { type: 'vote', totals: { p1: 2 } }).state
+    expect(vote.players[1].alive).toBe(true)
+    state.ballot = ['p0', 'p1']
+    expect(availableCommand(state)).not.toMatchObject({ type: 'choose' })
+  })
+
+  it('zeros other Ballot totals on an eligible Executioner signal', () => {
+    const state = at([H.executioner, ROLE.alphaWolf, ROLE.farmer, ROLE.sinner, H.guard], 'day.ballot-actions')
+    state.ballot = ['p1', 'p2']
+    const vote = applyCommand(choose(state, ['p1']), { type: 'vote', totals: { p1: 1, p2: 2 } }).state
+    expect(vote.votes?.effective).toEqual({ p1: 1, p2: 0 })
+  })
+
+  it('offers the Assassin each Mystic call and limits a present call to its Mystic', () => {
+    const ids = [H.assassin, ROLE.wizard, ROLE.alphaWolf, ROLE.farmer]
+    const state = at(ids, 'night.actions', [...ids, ROLE.clairvoyant])
+    expect(availableCommand(state)).toMatchObject({ caption: expect.stringContaining('Clairvoyant'), candidates: ['p1', 'p2', 'p3'] })
+    const later = choose(state, [])
+    expect(availableCommand(later)).toMatchObject({ caption: expect.stringContaining('Wizard'), candidates: ['p1'] })
+    expect(choose(later, ['p1']).players[1].alive).toBe(false)
+  })
+
+  it.each([H.guard, ROLE.alphaWolf, H.mayor, ROLE.farmer, ROLE.jester])('resolves an absent-call recruitment of %s', role => {
+    const ids = [H.guildMaster, role, ROLE.sinner]
+    const state = at(ids, 'night.actions', [...ids, ROLE.wizard])
+    const after = choose(state, ['p1'])
+    expect(after.players[0].alive).toBe(role !== H.guard && role !== ROLE.alphaWolf)
+    expect(after.players[1].factionOverride === FACTION.criminals).toBe(role === ROLE.farmer || role === H.mayor)
+  })
+
+  it('lets the Thief observe without stopping a check and protects exactly once', () => {
+    const state = at([H.thief, ROLE.wizard, ROLE.alphaWolf], 'night.actions')
+    const after = choose(state, ['p0'])
+    expect(availableCommand(after)).toMatchObject({ actorId: 'p1', abilityId: `${ROLE.wizard}.check` })
+    const protectedState = executeAbilityForTest(state, 'p0', `${H.thief}.intro`)
+    const hit = resolveAttackForTest(protectedState, 'p0')
+    expect(hit.players[0].alive).toBe(true)
+    expect(resolveAttackForTest(hit, 'p0').players[0].alive).toBe(false)
+  })
+
+  it('keeps the Goblin separate from Pack membership in both win modes', () => {
+    const setup = officialSetup([D.vampire, H.goblin, H.leprechaun, D.necromancer])
+    for (const wolvesOnly of [true, false]) {
+      setup.roleOptions = { [H.goblin]: { wolvesOnly } }
+      const state = createInitialState(setup)
+      state.players[3].roleState.ritualStarted = true
+      const end = executeAbilityForTest(state, 'p3', `${D.necromancer}.ritual`, ['p3'])
+      expect(end.winners.includes('p1')).toBe(!wolvesOnly)
+      expect(end.players[1].factionOverride).toBeUndefined()
+    }
+  })
+
+  it('gives the Pack one bite even with an Outcast and transformed Shapeshifter', () => {
+    const state = at([D.shapeshifter, D.outcastWolf, ROLE.alphaWolf, ROLE.farmer], 'night.actions')
+    const after = choose(state, ['p0'])
+    expect(availableCommand(after)).toMatchObject({ actorId: 'p2' })
+    const bitten = choose(after, ['p3'])
+    expect(bitten.events.filter(event => event.type === 'attack.attempted')).toHaveLength(1)
+  })
+
+  it('limits Nosferatu to tonight’s deaths and resolves backlash after attacks', () => {
+    const state = at([D.nosferatu, ROLE.alphaWolf, ROLE.sinner, ROLE.farmer], 'night.after-attacks')
+    state.players[2].alive = false
+    const fresh = killPlayerForTest(state, 'p1')
+    expect(availableCommand(fresh)).toMatchObject({ candidates: ['p1'] })
+    expect(choose(fresh, ['p1']).players[0].alive).toBe(false)
+  })
+
+  it('resolves a Poacher signal before a lone Werewolf attacks', () => {
+    const state = at([D.poacher, ROLE.alphaWolf, ROLE.sinner], 'night.actions')
+    expect(availableCommand(state)).toMatchObject({ actorId: 'p0', abilityId: `${D.poacher}.signal` })
+    const after = choose(choose(state, ['p0']), ['p2'])
+    expect(after.players[2].alive).toBe(true)
+    expect(after.events.some(event => event.type === 'attack.prevented')).toBe(true)
+  })
+
+  it('gives the Sensitive a first-night result and the Bard the correct morning news', () => {
+    const state = choose(createInitialState(officialSetup([D.sensitive, ROLE.bard, ROLE.farmer])), ['p2'])
+    expect(availableCommand(state)).toMatchObject({ title: 'Result', description: 'Player 3: VILLAGE' })
+    const dawn = applyCommand(state, { type: 'advance' }).state
+    expect(availableCommand(dawn)).toMatchObject({ description: expect.stringContaining('a Villager was found') })
+  })
+
+  it('infects the checker immediately and the neighbouring seats at dawn, sparing the Healer', () => {
+    const state = at([ROLE.wizard, ROLE.alphaWolf, D.pestilent, ROLE.sinner, H.guard, H.mayor, ROLE.healer], 'night.actions')
+    const checked = choose(state, ['p2'])
+    const infected = (game: typeof state) => game.players.filter(p => p.statuses.some(s => s.traits?.includes(TRAIT.infected))).map(p => p.id)
+    expect(infected(checked)).toEqual(['p0'])
+    expect(infected(evaluateVictoryForTest(checked))).toEqual(['p0', 'p1'])
+  })
+
+  it('leaves only Undead alive when infection reaches half of the survivors', () => {
+    const state = at([ROLE.wizard, ROLE.sinner, D.pestilent, D.vampire], 'night.actions')
+    const checked = choose(state, ['p2'])
+    const dawn = evaluateVictoryForTest(checked)
+    expect(dawn.players.filter(player => player.alive).map(player => player.id)).toEqual(['p3'])
+    expect(dawn.winningFactions).toEqual([FACTION.vampire])
+  })
+
+  it('shows Criminal teammates in silent mode without exposing unrelated names', () => {
+    const setup = officialSetup([H.spy, H.corruptGuard, ROLE.farmer])
+    setup.silentNight = true
+    const pending = availableCommand(createInitialState(setup))
+    expect(pending).toMatchObject({ actorId: 'p0', information: [{ playerIds: ['p1'] }] })
+  })
+
+  it('keeps a Wizard’s actual result alongside the Inquisition briefing', () => {
+    const state = choose(createInitialState(officialSetup([ROLE.wizard, H.templar, ROLE.farmer])), ['p2'])
+    expect(state.pendingAnnouncements.map(item => item.message)).toEqual(['Player 3: NOT MYSTIC', 'Inquisition: present'])
+  })
+
+  it('keeps counting after the Templar dies and awards the Mystics', () => {
+    const state = createInitialState(officialSetup([H.inquisitor, H.templar, ROLE.wizard, ROLE.witch, ROLE.alphaWolf, ROLE.farmer]))
+    const first = evaluateVictoryForTest(killPlayerForTest(state, 'p0'))
+    expect(first.gameOver).toBe(false)
+    const second = evaluateVictoryForTest(killPlayerForTest(first, 'p1'))
+    expect(second.winners).toEqual(['p2', 'p3'])
+  })
+
+  it('asks for a living successor only on a non-burn Possessed death', () => {
+    const state = at([D.possessed, ROLE.farmer, ROLE.sinner], 'day.discussion')
+    const dead = killPlayerForTest(state, 'p0', 'Shot')
+    expect(availableCommand(dead)).toMatchObject({ candidates: ['p1', 'p2'] })
+    const transferred = choose(dead, ['p2'])
+    expect(transferred.players[2].roleId).toBe(D.possessed)
+    expect(availableCommand(transferred)).toMatchObject({ privateResult: true, answers: [{ subject: 'Player 3', value: expect.stringContaining('Player 1') }] })
+    expect(availableCommand(killPlayerForTest(state, 'p0', 'Burned')).type).toBe('advance')
+    dead.players[1].statuses.push({ id: 'ward', name: 'Ward', duration: 'night', appliedCycle: 1, data: { attackType: 'shadow' } })
+    const blocked = choose(dead, ['p1'])
+    expect(blocked.players[1].roleId).toBe(ROLE.farmer)
+    expect(availableCommand(blocked)).toMatchObject({ privateResult: false, title: 'Possession blocked' })
+  })
+
+  it('a living Medium is cursed and blocks Spectre votes and signals', () => {
+    const ids = [ROLE.farmer, ROLE.medium, ROLE.alphaWolf, ROLE.sinner]
+    const state = at(ids, 'day.nomination-vote', [...ids, H.spectre])
+    const assigned = choose(killPlayerForTest(state, 'p0', 'Burned'), [H.spectre])
+    expect(availableCommand(assigned)).toMatchObject({ type: 'vote', expected: 3 })
+    const vote = applyCommand(assigned, { type: 'vote', totals: { p1: 1, p2: 2 } }).state
+    expect(vote.votes?.effective.p1).toBe(2)
+    expect(availableCommand(applyCommand(vote, { type: 'advance' }).state)).toMatchObject({ type: 'vote', expected: 1 })
+  })
+
+  it('requires another Little Folk survivor even when the Goblin backs only the Pack', () => {
+    const setup = officialSetup([H.goblin, H.sidhe, ROLE.alphaWolf, ROLE.farmer])
+    setup.roleOptions = { [H.goblin]: { wolvesOnly: true } }
+    const state = createInitialState(setup)
+    expect(evaluateVictoryForTest(state).winners).toContain('p0')
+    expect(evaluateVictoryForTest(killPlayerForTest(state, 'p1')).winners).not.toContain('p0')
   })
 })

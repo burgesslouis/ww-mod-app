@@ -1,5 +1,5 @@
-import { TRAIT } from '../domain/ids'
-import type { RoleDefinition, TraitDefinition } from '../domain/types'
+import { HIDDEN_ROLE, TRAIT } from '../domain/ids'
+import type { GameSetup, RoleDefinition, TraitDefinition } from '../domain/types'
 
 export function capitaliseLabel(value: string): string {
   const label = value.trim()
@@ -45,4 +45,11 @@ export function moderatorTraits(ids: string[], catalogue: TraitDefinition[]): Tr
 /** Make the setup-night prefix unambiguous in moderator-facing action titles. */
 export function displayActionLabel(value: string): string {
   return value.replace(/^N0(?=\s|$)/, 'Night 0')
+}
+
+export function roleSummary(role: RoleDefinition, options: GameSetup['roleOptions']) {
+  if (role.id === HIDDEN_ROLE.goblin && options?.[role.id]?.wolvesOnly) {
+    return 'Wins only with the Wolf Pack while at least two Little Folk survive.'
+  }
+  return role.text.summary
 }
